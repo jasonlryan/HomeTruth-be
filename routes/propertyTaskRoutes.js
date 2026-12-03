@@ -13,7 +13,7 @@ if (process.env.HT_QUOTE_SIMULATOR_ENABLED === 'true') {
   const quote = require('../Controllers/quoteRequestController');
   router.get('/tasks/:taskId/quote-request', quote('read'));
   router.put('/tasks/:taskId/quote-request', quote('save'));
-  for (const action of ['approve', 'dispatch', 'reply']) {
+  for (const action of ['approve', 'dispatch', 'reconcile', 'reply']) {
     router.post(`/tasks/:taskId/quote-request/${action}`, quote(action));
   }
 }

@@ -105,3 +105,24 @@ test('simulator rejects real contact destinations', async () => {
   const { run } = harness();
   await assert.rejects(run('save', { ...draft, recipientEmail: 'contractor@example.com' }), { statusCode: 400 });
 });
+test('reconciles only the original ambiguous delivery without creating another; supports checked failure retry', async () => {
+  for (const outcome of ['sent', 'failed']) {
+    const { run, state } = harness(); await run('save', draft); await run('approve', { revision: 1 });
+    await run('dispatch', { ...dispatch, outcome: 'ambiguous' });
+    await assert.rejects(run('reconcile', { revision: 1, dispatchId: 99, outcome }), { statusCode: 409 });
+    const body = { revision: 1, dispatchId: 1, outcome };
+    await Promise.all([run('reconcile', body), run('reconcile', body)]);
+    assert.equal(state.dispatches.length, 1);
+    assert.equal(state.dispatches[0].outcome, 'ambiguous');
+    assert.equal(state.dispatches[0].reconciled_outcome, outcome);
+    await assert.rejects(run('reconcile', { ...body, outcome: outcome === 'sent' ? 'failed' : 'sent' }), { statusCode: 409 });
+    if (outcome === 'sent') {
+      await run('reply', { revision: 1 });
+      assert.equal(state.replies[0].dispatch_id, 1);
+      await assert.rejects(run('dispatch', { ...dispatch, requestId: 'second-request-key' }), { statusCode: 409 });
+    } else {
+      await run('dispatch', { ...dispatch, requestId: 'second-request-key' });
+      assert.equal(state.dispatches.length, 2);
+    }
+  }
+});

@@ -23,6 +23,8 @@ const QuoteDispatch = db.define('QuoteDispatch', {
   revision: { type: S.INTEGER, allowNull: false },
   outcome: { type: S.STRING(24), allowNull: false },
   payload: { type: S.JSON, allowNull: false },
+  reconciled_outcome: { type: S.STRING(24), allowNull: true },
+  reconciled_at: { type: S.DATE, allowNull: true },
 }, { tableName: 'quote_dispatches', underscored: true });
 const ContractorQuotation = db.define('ContractorQuotation', {
   id: { type: S.INTEGER, primaryKey: true, autoIncrement: true },

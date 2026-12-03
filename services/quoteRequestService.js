@@ -40,7 +40,7 @@ const data = row => row.toJSON ? row.toJSON() : row;
 async function details(row, transaction) {
   const dispatches = await QuoteDispatch.findAll({ where: { quote_request_id: row.id }, order: [['id', 'ASC']], transaction });
   const quotation = await ContractorQuotation.findOne({ where: { quote_request_id: row.id }, transaction });
-  return { ...data(row), dispatches: dispatches.map(data), quotation: quotation ? data(quotation) : null, synthetic: true };
+  return { ...data(row), dispatches: dispatches.map(data), quotation: quotation ? data(quotation) : null, synthetic: true, evidenceAvailable: true };
 }
 async function run(userId, propertyId, taskId, body, action) {
   propertyId = id(propertyId); taskId = id(taskId);
@@ -85,9 +85,22 @@ async function run(userId, propertyId, taskId, body, action) {
         if (row.approved_revision !== row.revision || row.approved_by_user_id !== userId) throw new QuoteError('Approve this exact request before delivery.', 409);
         await QuoteDispatch.create({ quote_request_id: row.id, request_key: body.requestId, revision: row.revision, outcome: body.outcome, payload: { recipientName: row.recipient_name, recipientEmail: row.recipient_email, scope: row.scope, evidence: row.evidence_snapshot, synthetic: true } }, { transaction });
         await row.update({ status: body.outcome }, { transaction });
+      } else if (action === 'reconcile') {
+        if (!['sent', 'failed'].includes(body.outcome)) throw new QuoteError('Choose the checked synthetic delivery result.');
+        const delivery = await QuoteDispatch.findOne({ where: { id: id(body.dispatchId), quote_request_id: row.id }, transaction });
+        if (!delivery || delivery.outcome !== 'ambiguous' || delivery.revision !== row.revision) throw new QuoteError('The original ambiguous delivery identity does not match.', 409);
+        if (delivery.reconciled_outcome) {
+          if (delivery.reconciled_outcome !== body.outcome) throw new QuoteError('A different delivery result is already recorded.', 409);
+          return details(row, transaction);
+        }
+        if (row.status !== 'ambiguous') throw new QuoteError('No unresolved delivery is available.', 409);
+        await delivery.update({ reconciled_outcome: body.outcome, reconciled_at: new Date() }, { transaction });
+        await row.update({ status: body.outcome }, { transaction });
       } else if (action === 'reply') {
         if (row.status !== 'sent') throw new QuoteError('A delivered simulation is required for a synthetic reply.', 409);
-        const dispatch = await QuoteDispatch.findOne({ where: { quote_request_id: row.id, outcome: 'sent' }, transaction });
+        const deliveries = await QuoteDispatch.findAll({ where: { quote_request_id: row.id }, transaction });
+        const dispatch = deliveries.find(item => item.outcome === 'sent' || item.reconciled_outcome === 'sent');
+        if (!dispatch) throw new QuoteError('The delivered request record is unavailable.', 409);
         // The simulator is the sole reply producer. It cannot accept arbitrary external contractor claims.
         const [reply] = await ContractorQuotation.findOrCreate({ where: { quote_request_id: row.id }, defaults: { dispatch_id: dispatch.id, recipient_name: row.recipient_name, recipient_email: row.recipient_email, amount: '360.00', currency: 'GBP', vat_statement: 'Synthetic quotation: VAT included in total.', valid_until: null, scope: row.scope, synthetic: true }, transaction });
         if (!reply) throw new QuoteError('Reply could not be recorded.', 500);

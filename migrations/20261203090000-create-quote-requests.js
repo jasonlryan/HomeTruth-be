@@ -11,7 +11,7 @@ module.exports = {
       approved_by_user_id: { ...fk('users'), allowNull: true }, approved_at: { type: S.DATE, allowNull: true }, status: { ...str(24), defaultValue: 'draft' }, ...timestamps(),
     });
     await q.addIndex('quote_requests', ['created_by_user_id', 'property_id', 'task_id'], { unique: true, name: 'quote_request_owner_task' });
-    await q.createTable('quote_dispatches', { id: id(), quote_request_id: fk('quote_requests'), request_key: str(64), revision: { type: S.INTEGER, allowNull: false }, outcome: str(24), payload: { type: S.JSON, allowNull: false }, ...timestamps() });
+    await q.createTable('quote_dispatches', { id: id(), quote_request_id: fk('quote_requests'), request_key: str(64), revision: { type: S.INTEGER, allowNull: false }, outcome: str(24), reconciled_outcome: { type: S.STRING(24), allowNull: true }, reconciled_at: { type: S.DATE, allowNull: true }, payload: { type: S.JSON, allowNull: false }, ...timestamps() });
     await q.addIndex('quote_dispatches', ['quote_request_id', 'request_key'], { unique: true, name: 'quote_dispatch_retry' });
     await q.createTable('contractor_quotations', { id: id(), quote_request_id: { ...fk('quote_requests'), unique: true }, dispatch_id: fk('quote_dispatches'), recipient_name: str(180), recipient_email: str(254), amount: { type: S.DECIMAL(12, 2), allowNull: false }, currency: { type: S.CHAR(3), allowNull: false }, vat_statement: { type: S.STRING(255), allowNull: true }, valid_until: { type: S.DATEONLY, allowNull: true }, scope: { type: S.TEXT, allowNull: false }, synthetic: { type: S.BOOLEAN, allowNull: false, defaultValue: true }, ...timestamps() });
   },
