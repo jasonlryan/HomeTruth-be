@@ -10,7 +10,7 @@ api_port=${DEMO_API_PORT:-8360}
 evidence_ids=
 if [[ "${1:-}" == "--partner-evidence" ]]; then
   # Only the versioned synthetic fixture may be enabled by this local launcher.
-  node scripts/investor-demo/partner-evidence.js verify
+  node scripts/investor-demo/partner-evidence.js validate
   evidence_ids=$(node -e 'const fs=require("fs");const f=JSON.parse(fs.readFileSync(".investor-demo/partner-evidence.json"));if(f.synthetic!==true||f.programmeKey!=="ht331-synthetic-evidence-v1"||!Number.isSafeInteger(f.programmeId)||f.programmeId<1)process.exit(1);process.stdout.write(String(f.programmeId))')
   shift
 fi

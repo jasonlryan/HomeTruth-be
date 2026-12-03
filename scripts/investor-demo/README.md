@@ -26,7 +26,10 @@ After the ordinary isolated demo setup and migrations, run:
 
 ```sh
 node scripts/investor-demo/partner-evidence.js seed
+node scripts/investor-demo/partner-evidence.js validate
 node scripts/investor-demo/partner-evidence.js verify
+node scripts/investor-demo/partner-evidence.js probe
+node scripts/investor-demo/partner-evidence.js recovery-test
 DEMO_API_PORT=8361 bash scripts/investor-demo/start-api.sh --partner-evidence
 # In another terminal, from the same checkout:
 DEMO_API_PORT=8361 node scripts/investor-demo/verify-partner-api.js
@@ -42,10 +45,20 @@ fixture process. Migrations remain the ordinary schema authority; none is added.
 Generated analyst and privacy-auditor credentials and programme IDs are saved in
 `.investor-demo/partner-evidence.json` with private file permissions. Never commit,
 print or share this file. Participant passwords are random and are not distributed.
-The seed is one transaction and refuses a second seed or an existing programme key;
-use the existing `setup.sh reset` only when deliberately rebuilding the entire
-isolated demo database, then remove the old private partner manifest before seeding.
-Do not reset a running demo or an existing investor portfolio just for this rehearsal.
+The seed stores private credentials through an atomic temporary-file rename before
+committing its database transaction, then atomically saves the resulting IDs. Repeating
+`seed` reuses the validated synthetic programme, accounts and campaigns. A pending,
+truncated or missing manifest is recoverable by rerunning `seed`; lost credentials are
+rotated only for its two synthetic staff accounts. A stale manifest after a deliberate
+database reset is rebuilt against the programme key, never an untrusted saved ID.
+No existing participant activity or unrelated data is deleted or recreated. Do not
+reset the whole investor demo to recover this fixture.
+
+Seed and explicit mutation/recovery probes share a private writer lock. If a process
+is forcibly interrupted, inspect `.investor-demo/partner-evidence.lock` and confirm its
+recorded PID is no longer running before removing that stale lock and rerunning the
+command. Startup validation does not acquire a writer lock or modify data; an
+incomplete identity/credential manifest fails closed and asks for seed recovery.
 
 The fixture month is **October 2026**, not the dashboard's default previous month.
 Its campaigns have the following expected results:
@@ -57,16 +70,22 @@ Its campaigns have the following expected results:
 | Synthetic small | 4 | Suppressed, no population total or metric values |
 | Synthetic empty | 0 | No data, no population total or metric values |
 
-The verifier inserts one duplicate task event and proves results stay unchanged,
-then removes only that duplicate. It inserts a withdrawal of one measured member's
-reporting consent, proves the resulting nine-person partition is suppressed, removes
-only that inserted withdrawal in `finally`, and verifies the original report returns.
-Run this mutating verification before opening the fixture in the browser; do not run
-concurrent fixture verifiers. Persistent effects are the new synthetic programme,
-users, membership/consent/activity records and normal access audit events. Temporary
-test rows are cleaned up; no existing programme or active API configuration changes.
+`verify` reads the persistent synthetic evidence and emits ordinary access audit
+events, without inserting or withdrawing consent/activity. The explicit `probe`
+command creates a disposable independently named programme with its own staff and
+participants. It inserts a duplicate task event and proves results stay 5/10 = 50%,
+then withdraws one member's reporting consent and proves the nine-person population
+is suppressed. All disposable records are removed in `finally`. Interruption may
+leave disposable probe rows, but never suppresses the persistent fixture or changes
+its users' access. Its random credentials are not distributed.
 
-The default launcher still enables no partner reporting. `--partner-evidence` verifies
+The explicit `recovery-test` command uses another disposable namespace to verify
+repeated seed, pending/truncated/missing manifests, stale foreign IDs, a namespace-only
+clean reset, writer serialization and read-only startup validation. It confirms the
+persistent fixture manifest is unchanged and removes its test namespace in `finally`.
+No active API configuration, existing programme, Brighton portfolio or Maya data changes.
+
+The default launcher still enables no partner reporting. `--partner-evidence` performs read-only identity/credential validation of
 the synthetic fixture and passes only its programme ID to the new API process. This
 is a synthetic local test gate, not HT-324 privacy/product approval. `DEMO_API_PORT`
 allows a separate loopback API without restarting the active demo on 8360. Without
