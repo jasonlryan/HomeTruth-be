@@ -19,15 +19,15 @@ test('quotes real survey observations and keeps limits and recommendations with 
   const { service, doc, calls } = fixture();
   const result = await service.answer(1, { propertyId: 2 });
   assert.equal(result.status, 'answered');
-  assert.equal(result.findings[0].text, doc.text_content);
-  assert.equal(result.findings[0].citation.excerpt, doc.text_content);
+  assert.equal(result.findings[0].text, doc.text_content.slice('Observation\n'.length));
+  assert.equal(result.findings[0].citation.excerpt, doc.text_content.slice('Observation\n'.length));
   assert.equal(result.findings[0].citation.documentId, 9);
   assert.ok(calls.some(([model, query]) => model === 'UserDocument' && query.where.user_id === 1));
 });
 test('supports an ordinary boundary wall observation with an uninspected roof limitation', () => {
   const { service } = fixture();
   const text = 'Building survey: 30 Synthetic Close\nSurvey findings and observations\nThe front boundary wall has a visible diagonal crack.\nThe roof was not inspected.';
-  assert.equal(service.extractFindings(text, {}).at(0).text, text);
+  assert.equal(service.extractFindings(text, {}).at(0).text, text.slice(text.indexOf('The front')));
 });
 test('reports genuine absence and does not treat survey category as classification', async () => {
   const { service, doc } = fixture(); doc.name = 'Electrical certificate.pdf'; doc.doc_type = 'Certificate'; doc.category = 'surveys_reports';
@@ -63,4 +63,23 @@ test('reviewed evidence fallback uses linked source excerpts, not fact display v
   const result = await f.service.answer(1, { propertyId: 2 });
   assert.equal(result.status, 'answered'); assert.equal(result.findings[0].citation.evidenceSourceId, 7); assert.equal(result.findings[0].citation.pageNumber, 3);
   assert.ok(!JSON.stringify(result).includes('Made up'));
+});
+
+test('read permission is scoped in SQL for all active relationship types', async () => {
+ const f=fixture(); await f.service.answer(1,{propertyId:2});
+ const query=f.calls.find(([name])=>name==='PropertyPerson')[1];
+ assert.equal(query.where.relationship_type,undefined);
+ assert.ok(query.where.permission_level.includes('read'));
+});
+test('handles a long line-wrapped report without returning its masthead',()=>{
+ const {service}=fixture(); const text='Building survey\n'+('Administrative metadata\n'.repeat(150))+'Observation\nThe front wall has a visible crack.\nInspection limit\nThe foundations were not inspected.';
+ const finding=service.extractFindings(text,{}).at(0);
+ assert.ok(finding.text.startsWith('The front wall'));
+ assert.ok(finding.text.includes('not inspected'));
+ assert.equal(text.slice(finding.citation.start,finding.citation.end),finding.text);
+});
+test('rejects evidence changed during the final access recheck',async()=>{
+ const f=fixture(); let reads=0;
+ f.models.UserDocument.findOne=async()=>({...f.doc,text_content:++reads===1?f.doc.text_content:'Changed survey'});
+ await assert.rejects(f.service.answer(1,{propertyId:2,documentId:9}),e=>e.statusCode===409&&e.name==='SurveyFindingError');
 });

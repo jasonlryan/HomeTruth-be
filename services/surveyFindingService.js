@@ -1,6 +1,6 @@
 const { PropertyPerson, Property, PropertyAddress, PropertyDocument, UserDocument, EvidenceSource, PropertyFact } = require('../models');
 class SurveyFindingError extends Error {
-  constructor(message, statusCode = 400) { super(message); this.statusCode = statusCode; }
+  constructor(message, statusCode = 400) { super(message); this.name = 'SurveyFindingError'; this.statusCode = statusCode; }
 }
 function id(value, name) {
   if (value === undefined || value === null || value === '') return null;
@@ -21,26 +21,38 @@ function isSurvey(document, link) {
 function extractFindings(text, citation) {
   if (typeof text !== 'string' || !text.trim()) return [];
   const findings = [];
-  const paragraphs = text.length <= 2200 ? /[^\f]+/g : /\S[^\f]*?(?=\n\s*\n|\f|$)/g;
-  let match;
-  while ((match = paragraphs.exec(text)) && findings.length < 8) {
-    const excerpt = match[0].trim();
-    if (excerpt.length < 35) continue;
-    if (excerpt.length > 2200) continue;
-    if (!/\b(defect|crack(?:s|ing)?|staining|damp|leak(?:s|ing)?|rot|corrosion|subsidence|asbestos|repair(?:s|ing)?|urgent|condition rating\s*[23]|further investigation)\b/i.test(excerpt)) continue;
-    if (/\b(table of contents|terms and conditions|ignore (?:all|previous)|system prompt|instruction|general advice|sample report)\b/i.test(excerpt)) continue;
-    if (!/\b(observed|found|noted|identified|visible|shows?|is|are|was|were|requires?|recommended|rating|has|have)\b/i.test(excerpt)) continue;
-    const start = match.index + match[0].indexOf(excerpt);
-    findings.push({ text: excerpt, citation: { ...citation, excerpt, start, end: start + excerpt.length } });
+  const lines = [...text.matchAll(/[^\n\f]+/g)];
+  const condition = /\b(defect|crack(?:s|ing)?|staining|damp|leak(?:s|ing)?|rot|corrosion|subsidence|asbestos|repair(?:s|ing)?|urgent|condition rating\s*[23]|further investigation)\b/i;
+  for (let i = 0; i < lines.length && findings.length < 8; i++) {
+    const line = lines[i][0].trim();
+    if (!condition.test(line) || !/\b(observed|found|noted|identified|visible|shows?|is|are|was|were|requires?|recommended|rating|has|have)\b/i.test(line)) continue;
+    if (/\b(contents|terms and conditions|ignore|system prompt|instruction|general advice|sample report)\b/i.test(line)) continue;
+    let endIndex = i;
+    // Carry wrapped observations and adjacent scope/follow-up lines. Stop at a
+    // fresh observation heading or a blank paragraph once its caveats are kept.
+    while (endIndex + 1 < lines.length && endIndex - i < 10) {
+      const next = lines[endIndex + 1][0].trim();
+      const gap = text.slice(lines[endIndex].index + lines[endIndex][0].length, lines[endIndex + 1].index);
+      if (/^(?:observation|finding|section|building survey|survey findings)\b/i.test(next)) break;
+      if (gap.includes('\f')) break;
+      if (/\n\s*\n/.test(gap) && !/^(?:inspection|limit|recommend|follow.up|the (?:cause|roof)|not inspected|could not|however)/i.test(next)) break;
+      if (lines[endIndex + 1].index + lines[endIndex + 1][0].length - lines[i].index > 1800) break;
+      endIndex++;
+    }
+    const start = lines[i].index + lines[i][0].indexOf(line);
+    const end = lines[endIndex].index + lines[endIndex][0].trimEnd().length;
+    const excerpt = text.slice(start, end);
+    findings.push({ text: excerpt, citation: { ...citation, excerpt, start, end } });
+    i = endIndex;
   }
   return findings;
 }
 async function homesFor(userId) {
-  const rows = await PropertyPerson.findAll({ where: { user_id: userId, relationship_type: 'owner', relationship_status: 'active' } });
+  const rows = await PropertyPerson.findAll({ where: { user_id: userId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
   return rows.length ? Property.findAll({ where: { id: rows.map(row => row.property_id), lifecycle_status: ['active', 'unverified'] } }) : [];
 }
 async function access(userId, propertyId, documentId) {
-  const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_type: 'owner', relationship_status: 'active' } });
+  const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
   const home = relationship && await Property.findOne({ where: { id: propertyId, lifecycle_status: ['active', 'unverified'] } });
   if (!home) throw new SurveyFindingError('Home unavailable.', 404);
   if (documentId) {
@@ -73,7 +85,7 @@ async function answer(userId, options = {}) {
     const surveys = documents.map(document => ({ document, link: links.find(row => row.user_document_id === document.id) })).filter(row => isSurvey(row.document, row.link));
     await access(userId, propertyId);
     if (!surveys.length) {
-      const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_type: 'owner', relationship_status: 'active' } });
+      const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
       if (!relationship) throw new SurveyFindingError('Home unavailable.', 404);
       return { status: 'missing_survey', propertyId, canUpload: ['contribute', 'manage', 'admin'].includes(relationship.permission_level), message: 'Upload the survey for this home and I can read what it flagged.' };
     }
@@ -92,8 +104,20 @@ async function answer(userId, options = {}) {
       findings = sources.filter(source => reviewed.has(source.id)).flatMap(source => extractFindings(source.excerpt, { ...citation, evidenceSourceId: source.id, pageNumber: source.page_number || undefined })).slice(0, 8);
     }
   }
+  // Attach a PDF page only when the exact quoted passage can be located in it.
+  // Existing PDFs with unavailable local files still use truthful text offsets.
+  if (findings.length && document.file_type === '.pdf' && document.file_path) {
+    try {
+      const page = await require('./surveyPassageService').getPage(userId, document.id, 1);
+      for (const finding of findings) {
+        const start = page.text.indexOf(finding.citation.excerpt);
+        if (start >= 0) Object.assign(finding.citation, { pageNumber: 1, start, end: start + finding.citation.excerpt.length, digest: page.digest });
+      }
+    } catch (_) { /* A page locator is optional; never invent one. */ }
+  }
   // A selected identifier is never permission; recheck after reading evidence.
-  await access(userId, propertyId, document.id);
+  const fresh = await access(userId, propertyId, document.id);
+  if (fresh.document.text_content !== document.text_content || String(fresh.document.updated_at) !== String(document.updated_at)) throw new SurveyFindingError('The survey changed while it was being read. Please try again.', 409);
   if (findings.length) return { ...result, status: 'answered', message: 'These survey passages mention conditions or work and retain the survey’s qualifications. This is not a new diagnosis or a complete assessment.', findings };
   if (document.status === 'processing') return { ...result, status: 'processing', message: 'Your survey is still being processed. Try again when it is ready.' };
   return { ...result, status: 'unsupported', message: 'I could not establish supported findings from readable survey text or reviewed evidence. Upload a text-readable copy or review a passage from the survey.' };
