@@ -354,6 +354,14 @@ const countRepeatActiveMembers = async (where) => {
   return rows.length;
 };
 
+// A missing optional rating is participation, not a zero-star response.
+const missingFeedbackRating = value => value == null || (typeof value === "string" && !value.trim());
+const numericFeedbackRating = value => {
+  if (missingFeedbackRating(value) || !["number", "string"].includes(typeof value)) return null;
+  const rating = Number(value);
+  return Number.isFinite(rating) && rating >= 1 && rating <= 5 ? rating : null;
+};
+
 const utcActivityDate = (date = new Date()) => date.toISOString().slice(0, 10);
 
 const pct = (numerator, denominator) => {
@@ -465,8 +473,8 @@ class PilotAnalyticsService {
   }
 
   static async recordFeedback(userId, payload = {}) {
-    const rating = payload.rating === undefined ? null : Number(payload.rating);
-    if (rating !== null && (Number.isNaN(rating) || rating < 1 || rating > 5)) {
+    const rating = numericFeedbackRating(payload.rating);
+    if (!missingFeedbackRating(payload.rating) && rating === null) {
       throw new PilotAnalyticsError("rating must be between 1 and 5");
     }
 
@@ -549,11 +557,11 @@ class PilotAnalyticsService {
   }
 
   static async getCohortReport(filters = {}) {
-    const { start } = getDateRange(filters.period);
+    const { start, end } = getDateRange(filters.period);
     const eventWhere = {
       partner_context_allowed: true,
+      occurred_at: { ...(start ? { [Op.gte]: start } : {}), [Op.lte]: end },
     };
-    if (start) eventWhere.occurred_at = { [Op.gte]: start };
 
     const cohortWhere = {};
     if (filters.partnerId) cohortWhere.partner_id = filters.partnerId;
@@ -662,8 +670,8 @@ class PilotAnalyticsService {
         raw: true,
       });
       const feedbackRatings = feedbackEvents
-        .map((event) => Number(event.metadata?.rating))
-        .filter((rating) => Number.isFinite(rating));
+        .map((event) => numericFeedbackRating(event.metadata?.rating))
+        .filter((rating) => rating !== null);
       const averageFeedbackRating = feedbackRatings.length
         ? Number(
             (
@@ -693,6 +701,7 @@ class PilotAnalyticsService {
         taskNotRelevant: eventCounts.task_not_relevant || 0,
         feedbackSubmitted: eventCounts.user_feedback_submitted || 0,
         averageFeedbackRating,
+        ratedFeedbackCount: feedbackRatings.length,
         signupCompletedMembers,
         consentRecordedMembers,
         propertySetupCompletedMembers,
