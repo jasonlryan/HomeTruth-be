@@ -52,6 +52,16 @@ const M = require("../../models");
 const Evidence = require("../../services/partnerEvidenceService");
 const manifestPath = path.join(directory, "partner-evidence.json");
 const programmeKey = "ht331-synthetic-evidence-v1";
+const partnerName = "Alder Vale Homes (Demo)";
+const programmeName = "Seasonal Home Care";
+const campaignNames = {
+  measured: "Autumn Home Check-in",
+  small: "New Homeowner Welcome",
+  empty: "Winter Maintenance Preview",
+};
+const legacyStaffRoles = ["analyst", "privacy_auditor"];
+const reportingRoles = ["analyst", "sponsor", "programme_manager"];
+const staffRoles = [...legacyStaffRoles, "sponsor", "programme_manager"];
 const month = "2026-10";
 const occurred = new Date(`${month}-15T12:00:00Z`);
 const scopes = [
@@ -76,7 +86,7 @@ async function createFixture(
     throw new Error("Fixture programme already exists; refusing to overwrite");
   const create = (model, data) => model.create(data, options);
   const partner = await create(M.Partner, {
-    name: "Synthetic evidence partner",
+    name: partnerName,
     partner_type: "other",
     status: "active",
     reporting_mode: "aggregate_only",
@@ -84,11 +94,11 @@ async function createFixture(
   const programme = await create(M.PartnerProgramme, {
     partner_id: partner.id,
     programme_key: identityKey,
-    name: "Synthetic engagement rehearsal",
+    name: programmeName,
     status: "active",
   });
   const staff = {};
-  for (const role of ["analyst", "privacy_auditor"]) {
+  for (const role of staffRoles) {
     const email = `${prefix}${role}.evidence.demo@example.invalid`;
     const user = await create(M.User, {
       email,
@@ -117,7 +127,7 @@ async function createFixture(
     const campaign = await create(M.PartnerCampaign, {
       partner_programme_id: programme.id,
       campaign_key: `${prefix}ht331-demo-${key}`,
-      name: `Synthetic ${key}`,
+      name: campaignNames[key],
       status: "active",
     });
     const cohort = await create(M.PartnerCohort, {
@@ -125,7 +135,7 @@ async function createFixture(
       partner_programme_id: programme.id,
       partner_campaign_id: campaign.id,
       cohort_key: `${prefix}ht331-demo-${key}`,
-      name: `Synthetic ${key}`,
+      name: campaignNames[key],
       status: "active",
       reporting_level: "aggregate_only",
     });
@@ -234,16 +244,45 @@ async function recoverFixture(
 ) {
   const options = { transaction };
   assert.equal(programme.programme_key, identityKey);
-  assert.equal(programme.name, "Synthetic engagement rehearsal");
+  assert(
+    [programmeName, "Synthetic engagement rehearsal"].includes(programme.name),
+  );
   const partner = await M.Partner.findByPk(programme.partner_id, options);
-  assert.equal(partner.name, "Synthetic evidence partner");
+  assert([partnerName, "Synthetic evidence partner"].includes(partner.name));
   assert.equal(partner.partner_type, "other");
   assert.equal(partner.reporting_mode, "aggregate_only");
   const staff = {};
-  for (const role of ["analyst", "privacy_auditor"]) {
+  for (const role of staffRoles) {
     const email = `${prefix}${role}.evidence.demo@example.invalid`;
-    const user = await M.User.findOne({ where: { email }, ...options });
-    assert(user, "Expected synthetic staff account");
+    let user = await M.User.findOne({ where: { email }, ...options });
+    if (!user) {
+      assert(
+        !legacyStaffRoles.includes(role),
+        "Expected existing synthetic staff account",
+      );
+      user = await M.User.create(
+        {
+          email,
+          password,
+          first_name: "Synthetic",
+          last_name: role,
+          role: "user",
+          is_verified: true,
+        },
+        options,
+      );
+      await M.PartnerProgrammeAccess.create(
+        {
+          partner_id: partner.id,
+          partner_programme_id: programme.id,
+          user_id: user.id,
+          access_role: role,
+          status: "active",
+          granted_at: occurred,
+        },
+        options,
+      );
+    }
     assert.equal(user.role, "user");
     assert(
       await M.PartnerProgrammeAccess.findOne({
@@ -272,20 +311,27 @@ async function recoverFixture(
       ...options,
     });
     assert(campaign, "Expected complete synthetic campaigns");
-    assert(
-      await M.PartnerCohort.findOne({
-        where: {
-          partner_id: partner.id,
-          partner_programme_id: programme.id,
-          partner_campaign_id: campaign.id,
-          cohort_key: `${prefix}ht331-demo-${key}`,
-        },
-        ...options,
-      }),
-      "Expected synthetic cohort",
-    );
+    const cohort = await M.PartnerCohort.findOne({
+      where: {
+        partner_id: partner.id,
+        partner_programme_id: programme.id,
+        partner_campaign_id: campaign.id,
+        cohort_key: `${prefix}ht331-demo-${key}`,
+      },
+      ...options,
+    });
+    assert(cohort, "Expected synthetic cohort");
+    for (const row of [campaign, cohort]) {
+      assert([campaignNames[key], `Synthetic ${key}`].includes(row.name));
+      if (row.name !== campaignNames[key])
+        await row.update({ name: campaignNames[key] }, options);
+    }
     campaigns[key] = campaign.id;
   }
+  if (programme.name !== programmeName)
+    await programme.update({ name: programmeName }, options);
+  if (partner.name !== partnerName)
+    await partner.update({ name: partnerName }, options);
   return {
     version: 1,
     synthetic: true,
@@ -352,11 +398,14 @@ async function validate({
   assert(programme, "Fixture database was reset; rerun seed");
   assert.equal(programme.programme_key, identityKey);
   const partner = await M.Partner.findByPk(programme.partner_id);
-  assert.equal(partner.name, "Synthetic evidence partner");
+  assert.equal(partner.name, partnerName);
+  assert.equal(programme.name, programmeName);
   assert.equal(partner.partner_type, "other");
   assert.equal(partner.reporting_mode, "aggregate_only");
-  for (const role of ["analyst", "privacy_auditor"]) {
+  for (const role of staffRoles) {
     const staff = fixture.staff[role];
+    if (!staff && !legacyStaffRoles.includes(role)) continue;
+    assert(staff, "Missing required legacy staff identity; rerun seed");
     assert.equal(staff.email, `${prefix}${role}.evidence.demo@example.invalid`);
     const user = await M.User.findByPk(staff.id);
     assert.equal(user.email, staff.email);
@@ -381,6 +430,10 @@ async function validate({
 }
 async function verify() {
   const fixture = await validate();
+  assert(
+    staffRoles.every((role) => fixture.staff[role]),
+    "Rerun seed to add all governed partner roles",
+  );
   const programme = await M.PartnerProgramme.findByPk(fixture.programmeId);
   assert.equal(
     (await Evidence.report(fixture.staff.analyst.id, programme.id, { month }))
@@ -428,6 +481,22 @@ async function verify() {
       assert.equal(p.eligibleParticipants, null);
       assert.deepEqual(p.metrics, []);
     }
+    for (const role of reportingRoles) {
+      const roleReport = await Evidence.report(
+        fixture.staff[role].id,
+        programme.id,
+        { month },
+      );
+      assert.deepEqual(roleReport.partitions, report.partitions);
+      const pack = await Evidence.report(
+        fixture.staff[role].id,
+        programme.id,
+        { month },
+        true,
+      );
+      assert.deepEqual(pack.partitions, report.partitions);
+      await Evidence.definitions(fixture.staff[role].id, programme.id);
+    }
     const filtered = await Evidence.report(
       fixture.staff.analyst.id,
       programme.id,
@@ -449,7 +518,7 @@ async function verify() {
     );
     assert.deepEqual(exported.partitions, report.partitions);
     console.log(
-      "Verified default-off gate, scoped real-MySQL aggregates, 10 eligible / 5 engaging = 50%, both protected cells, empty/small partitions, definitions-only auditor and fresh export.",
+      "Verified default-off gate, scoped real-MySQL aggregates, 10 eligible / 5 engaging = 50%, both protected cells, empty/small partitions, sponsor/programme-manager/analyst exports, definitions-only auditor and fresh export.",
     );
   } finally {
     process.env.PARTNER_EVIDENCE_APPROVED_PROGRAMME_IDS = "";
@@ -723,6 +792,96 @@ async function recoveryTest() {
     fixture = await seed(settings);
     const originalId = fixture.programmeId;
     const originalPassword = fixture.password;
+    const originalCampaigns = { ...fixture.campaigns };
+    const populationIdentity = async () => {
+      const cohorts = await M.PartnerCohort.findAll({
+        where: { partner_programme_id: fixture.programmeId },
+        attributes: ["id"],
+        raw: true,
+      });
+      const members = await M.CohortMember.findAll({
+        where: { partner_cohort_id: cohorts.map((c) => c.id) },
+        attributes: ["id", "user_id"],
+        order: [["id", "ASC"]],
+        raw: true,
+      });
+      const events = await M.PilotEvent.findAll({
+        where: { partner_programme_id: fixture.programmeId },
+        attributes: ["id", "cohort_member_id", "event_name"],
+        order: [["id", "ASC"]],
+        raw: true,
+      });
+      return JSON.stringify([members, events]);
+    };
+    const originalPopulation = await populationIdentity();
+    const legacyIds = Object.fromEntries(
+      legacyStaffRoles.map((role) => [role, fixture.staff[role].id]),
+    );
+    const legacyManifest = {
+      ...fixture,
+      staff: Object.fromEntries(
+        legacyStaffRoles.map((role) => [role, fixture.staff[role]]),
+      ),
+    };
+    writeManifest(legacyManifest, settings.file);
+    const legacyText = fs.readFileSync(settings.file, "utf8");
+    await validate(settings);
+    assert(
+      fs.readFileSync(settings.file, "utf8") === legacyText,
+      "Legacy validation must stay read-only",
+    );
+    await db.transaction(async (transaction) => {
+      const options = { transaction };
+      for (const role of staffRoles.filter(
+        (role) => !legacyStaffRoles.includes(role),
+      )) {
+        const userId = fixture.staff[role].id;
+        await M.PartnerProgrammeAccess.destroy({
+          where: { partner_programme_id: fixture.programmeId, user_id: userId },
+          ...options,
+        });
+        await M.User.destroy({ where: { id: userId }, ...options });
+      }
+      const programme = await M.PartnerProgramme.findByPk(
+        fixture.programmeId,
+        options,
+      );
+      await programme.update(
+        { name: "Synthetic engagement rehearsal" },
+        options,
+      );
+      await M.Partner.update(
+        { name: "Synthetic evidence partner" },
+        { where: { id: programme.partner_id }, ...options },
+      );
+      for (const key of Object.keys(fixture.campaigns)) {
+        await M.PartnerCampaign.update(
+          { name: `Synthetic ${key}` },
+          { where: { id: fixture.campaigns[key] }, ...options },
+        );
+        await M.PartnerCohort.update(
+          { name: `Synthetic ${key}` },
+          {
+            where: { partner_campaign_id: fixture.campaigns[key] },
+            ...options,
+          },
+        );
+      }
+    });
+    fixture = await seed(settings);
+    assert.equal(fixture.programmeId, originalId);
+    assert.deepEqual(fixture.campaigns, originalCampaigns);
+    assert(
+      (await populationIdentity()) === originalPopulation,
+      "Role/name upgrade must preserve member and activity identities",
+    );
+    for (const role of legacyStaffRoles)
+      assert.equal(fixture.staff[role].id, legacyIds[role]);
+    assert(
+      staffRoles.every((role) => fixture.staff[role]),
+      "Recovery must add new governed roles",
+    );
+    await validate(settings);
     assert.equal((await seed(settings)).programmeId, originalId);
     assert(
       (await validate(settings)).password === originalPassword,
@@ -819,7 +978,7 @@ async function recoveryTest() {
     );
     await validate();
     console.log(
-      "Recovery tests passed: repeated seed, pending/partial/missing manifest, stale foreign ID, namespace-only clean reset, read-only validation; persistent fixture untouched.",
+      "Recovery tests passed: legacy names/manifest/roles, stable identities, repeated seed, pending/partial/missing manifest, stale foreign ID, namespace-only clean reset, read-only validation; persistent fixture untouched.",
     );
   } finally {
     const existing = await M.PartnerProgramme.findOne({

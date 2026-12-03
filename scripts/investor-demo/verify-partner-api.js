@@ -14,12 +14,15 @@ assert(/^[0-9]+$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535);
 const origin = `http://127.0.0.1:${port}`;
 const route = `/api/partner/programmes/${fixture.programmeId}/evidence`;
 async function login(role) {
+  return loginAccount(fixture.staff[role].email, fixture.password);
+}
+async function loginAccount(email, password) {
   const response = await fetch(origin + "/api/auth/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      email: fixture.staff[role].email,
-      password: fixture.password,
+      email,
+      password,
     }),
   });
   assert.equal(response.status, 200, "Synthetic account login");
@@ -61,6 +64,51 @@ async function main() {
     return;
   }
   assert.equal(report.state, "available");
+  for (const role of ["sponsor", "programme_manager"]) {
+    assert(
+      fixture.staff[role],
+      "Rerun seed for governed partner role identities",
+    );
+    const token = await login(role);
+    const roleReport = await get(`?month=${fixture.month}`, token);
+    assert.equal(roleReport.status, 200);
+    assert.deepEqual(
+      (await roleReport.json()).data.partitions,
+      report.partitions,
+    );
+    const rolePack = await get(`/export?month=${fixture.month}`, token);
+    assert.equal(rolePack.status, 200);
+    assert.deepEqual((await rolePack.json()).partitions, report.partitions);
+    assert.equal((await get("/definitions", token)).status, 200);
+    const audit = await fetch(
+      origin + `/api/partner/programmes/${fixture.programmeId}/audit-events`,
+      { headers: { authorization: token } },
+    );
+    assert.equal(audit.status, role === "programme_manager" ? 200 : 403);
+  }
+  const local = require("dotenv").parse(
+    fs.readFileSync(path.resolve(__dirname, "../../.investor-demo/local.env")),
+  );
+  const admin = await loginAccount(
+    "admin.demo@example.invalid",
+    local.ADMIN_PASSWORD,
+  );
+  const management =
+    origin + `/api/admin/partner-programmes/programmes/${fixture.programmeId}`;
+  assert.equal(
+    (await fetch(management, { headers: { authorization: admin } })).status,
+    200,
+  );
+  assert.equal(
+    (await fetch(management, { headers: { authorization: analyst } })).status,
+    403,
+  );
+  for (const suffix of [
+    `?month=${fixture.month}`,
+    "/definitions",
+    `/export?month=${fixture.month}`,
+  ])
+    assert.equal((await get(suffix, admin)).status, 403);
   const measured = report.partitions.find(
     (p) => p.campaign.id === fixture.campaigns.measured,
   );
@@ -124,7 +172,7 @@ async function main() {
   ])
     assert.equal((await get("?" + query, analyst)).status, 400);
   console.log(
-    "Verified real HTTP login, 10/5=50% evidence, protected cells and partitions, auditor restrictions, invalid filters and privacy-safe JSON export.",
+    "Verified real HTTP login, 10/5=50% evidence, protected cells and partitions, HT admin management without implicit reporting, all governed role exports/audit boundaries, auditor restrictions, invalid filters and privacy-safe JSON export.",
   );
 }
 main().catch((error) => {
