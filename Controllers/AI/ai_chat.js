@@ -369,12 +369,15 @@ const chatController = {
       if (offerManual) {
         applianceAction = manualHandoff.actionForRequest(selectedPropertyId);
         const context = req.body.applianceContext;
-        if (context?.itemId && String(context.homeId) === String(selectedPropertyId)) {
+        if (context?.itemId != null && String(context.homeId) === String(selectedPropertyId)) {
+          if (!['string','number'].includes(typeof context.itemId)) {
+            throw new (require('../../services/itemContract').ItemError)('Invalid appliance identifier');
+          }
           const scopedItem = await require('../../models/homeItem').findOne({where:{
-            id:context.itemId, property_id:selectedPropertyId, archived:false
+            id:require('../../services/itemContract').id(context.itemId), property_id:selectedPropertyId, archived:false
           }});
           if (scopedItem?.record?.category === 'appliance') {
-            applianceAction = manualHandoff.actionForRequest(selectedPropertyId, context);
+            applianceAction = manualHandoff.actionForRequest(selectedPropertyId, {homeId:selectedPropertyId,itemId:scopedItem.id});
           }
         }
       }
@@ -485,7 +488,7 @@ const chatController = {
         });
       }
 
-      if (error.name === 'UnifiedRetrievalAccessError') {
+      if (error instanceof require('../../services/itemContract').ItemError || error.name === 'UnifiedRetrievalAccessError') {
         return res.status(error.statusCode || 400).json({
           success: false,
           message: error.message

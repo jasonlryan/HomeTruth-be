@@ -60,6 +60,9 @@ test('guest and signed-in Ask offer the same navigation action without search or
   const turn = Object.values(historyResponse.conversations)[0].messages[0];
   assert.deepEqual(turn.actions,auth.actions);
   await request(api.handleChat,{user:{id:7},body:{...body,propertyId:99}},404);
+  for (const itemId of [[8],{id:8},true,0,-1,1.5,'8 OR 1=1']) {
+    await request(api.handleChat,{user:{id:7},body:{...body,applianceContext:{homeId:42,itemId}}},400);
+  }
   assert.equal(saved.length,2);
 });
 
