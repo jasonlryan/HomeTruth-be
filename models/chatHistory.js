@@ -24,6 +24,7 @@ const ChatHistory = sequelize.define('chat_history', {
     type: DataTypes.TEXT,
     allowNull: false
   },
+  action: { type: DataTypes.JSON, allowNull: true },
   is_saved: {
     type: DataTypes.BOOLEAN,
     allowNull: false,

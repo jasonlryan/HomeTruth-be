@@ -66,7 +66,22 @@ const route = fn => async (req, res) => {
   }
 };
 let assistance;
-router.post('/items/assistance', costly, route(r => assistance.resolve(r.user.id, r.params.propertyId, r.body)));
+router.post('/items/assistance', costly, route(async r => {
+  const {chatHistoryId,...payload}=r.body;
+  let chat;
+  if(chatHistoryId !== undefined) {
+    const chatId=id(chatHistoryId);
+    chat=await models.ChatHistory.findOne({where:{id:chatId,user_id:r.user.id}});
+    if(!chat || chat.userMessage !== payload.question ||
+      !require('../services/askManualHandoff').offerForStoredReply(chat).actions) {
+      throw new ItemError('Appliance conversation not found.',404);
+    }
+  }
+  const result=await assistance.resolve(r.user.id,r.params.propertyId,payload);
+  if(chat && result.itemId) await chat.update({action:require('../services/askManualHandoff').actionForRequest(
+    r.params.propertyId,{homeId:r.params.propertyId,itemId:result.itemId})});
+  return result;
+}));
 router.get('/items', route(r => service.list(r.user.id, r.params.propertyId)));
 router.get('/items/:itemId/manufacturer-manual', costly, route(r => service.manufacturerManual(r.user.id, r.params.propertyId, r.params.itemId)));
 router.post('/items/:itemId/manufacturer-manual', costly, route(r => service.manufacturerManual(r.user.id, r.params.propertyId, r.params.itemId, r.body || {})));

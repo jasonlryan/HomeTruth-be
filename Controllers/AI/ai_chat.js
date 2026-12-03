@@ -365,12 +365,26 @@ const chatController = {
         throw openaiError;
       }
   
+      let applianceAction = null;
+      if (offerManual) {
+        applianceAction = manualHandoff.actionForRequest(selectedPropertyId);
+        const context = req.body.applianceContext;
+        if (context?.itemId && String(context.homeId) === String(selectedPropertyId)) {
+          const scopedItem = await require('../../models/homeItem').findOne({where:{
+            id:context.itemId, property_id:selectedPropertyId, archived:false
+          }});
+          if (scopedItem?.record?.category === 'appliance') {
+            applianceAction = manualHandoff.actionForRequest(selectedPropertyId, context);
+          }
+        }
+      }
       // Save to DB with conversation ID and is_saved flag
       const savedChat = await ChatHistory.create({
         user_id: parseInt(user_id),
         conversation_id: currentConversationId,
         userMessage,
         assistantReply,
+        action: applianceAction,
         is_saved: is_saved
       });
 
@@ -405,13 +419,15 @@ const chatController = {
       const chatHistoryArray = previousChats.map(chat => ({
         id: chat.id,
         userMessage: chat.userMessage,
-        assistantReply: chat.assistantReply
+        assistantReply: chat.assistantReply,
+        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
       }));
       // Add the newly saved message
       chatHistoryArray.push({
         id: savedChat.id,
         userMessage: savedChat.userMessage,
-        assistantReply: savedChat.assistantReply
+        assistantReply: savedChat.assistantReply,
+        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat))
       });
   
       return res.status(201).json({

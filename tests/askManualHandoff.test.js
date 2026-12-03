@@ -50,8 +50,9 @@ test('guest and signed-in Ask offer the same navigation action without search or
   const body = {userMessage:'Find my washer manual', search_web:true, propertyId:42, itemId:8, confirmed:true};
   const guest = await request(api.handleAnonymousChat,{body},200);
   const auth = await request(api.handleChat,{user:{id:7},body},201);
-  assert.deepEqual(auth.actions,[{actionId:'find_appliance_manual'}]);
-  assert.deepEqual(guest.actions,auth.actions);
+  assert.deepEqual(auth.actions,[{actionId:'find_appliance_manual',homeId:42}]);
+  assert.deepEqual(saved.at(-1).action,auth.actions[0]);
+  assert.equal(guest.actions[0].actionId,auth.actions[0].actionId);
   assert.equal(auth.webSearch.performed,false);
   assert.deepEqual(scope,[[7,42]]);
   const historyResponse = await request(api.getUserChatHistory,{user:{id:7},query:{}},200);
@@ -68,4 +69,13 @@ test('remembered appliance context scopes only appliance intent and never ordina
  assert.deepEqual(scopeForRequest('What are conveyancing fees?',null,context),{offered:false,propertyId:null});
  assert.deepEqual(scopeForRequest('What does this survey say?',9,context),{offered:false,propertyId:9});
  assert.deepEqual(scopeForRequest('How do I clean the drawer?',9,context),{offered:false,propertyId:9});
+});
+
+test('persisted actions survive copy changes and null legacy rows retain their handoff',()=>{
+ const {offerForStoredReply,reply,actionForRequest}=require('../services/askManualHandoff');
+ const action=actionForRequest(42,{homeId:42,itemId:8});
+ assert.deepEqual(offerForStoredReply({action,assistantReply:'New wording',userMessage:'How do I clean the drawer?'}),{actions:[action]});
+ assert.deepEqual(offerForStoredReply({action:null,assistantReply:reply,userMessage:'Find my washer manual'}),{actions:[{actionId:'find_appliance_manual'}]});
+ assert.deepEqual(actionForRequest(42,{homeId:99,itemId:8}),{actionId:'find_appliance_manual',homeId:42});
+ assert.deepEqual(offerForStoredReply({action:{actionId:'other'},assistantReply:reply,userMessage:'Find my washer manual'}),{});
 });
