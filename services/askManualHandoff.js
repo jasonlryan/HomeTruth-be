@@ -19,7 +19,13 @@ function isManualRequest(message) {
 }
 
 function offerForStoredReply(chat) {
-  return chat.assistantReply === reply && isManualRequest(chat.userMessage)
+  return chat.assistantReply === reply && isAssistanceRequest(chat.userMessage, true)
     ? {actions: [{actionId}]} : {};
 }
-module.exports = { isManualRequest, reply, offerForStoredReply };
+const isAssistanceRequest = (message, scoped = false) => isManualRequest(message) || require('./applianceQuestionIntent').isApplianceQuestion(message, scoped);
+function scopeForRequest(message,propertyId,context) {
+  const scoped=Boolean(context?.homeId&&context?.itemId&&(!propertyId||String(propertyId)===String(context.homeId)));
+  const offered=isAssistanceRequest(message,scoped);
+  return {offered,propertyId:offered?(propertyId||context?.homeId||null):(propertyId||null)};
+}
+module.exports = { isManualRequest, isAssistanceRequest, scopeForRequest, reply, offerForStoredReply };

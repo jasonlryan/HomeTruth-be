@@ -65,6 +65,8 @@ const route = fn => async (req, res) => {
     });
   }
 };
+let assistance;
+router.post('/items/assistance', costly, route(r => assistance.resolve(r.user.id, r.params.propertyId, r.body)));
 router.get('/items', route(r => service.list(r.user.id, r.params.propertyId)));
 router.get('/items/:itemId/manufacturer-manual', costly, route(r => service.manufacturerManual(r.user.id, r.params.propertyId, r.params.itemId)));
 router.post('/items/:itemId/manufacturer-manual', costly, route(r => service.manufacturerManual(r.user.id, r.params.propertyId, r.params.itemId, r.body || {})));
@@ -161,6 +163,12 @@ const { applianceAgent, agents } = require('../services/homeAgents')({
   Run: require('../models/applianceAgentRun'),
   runtime: intelligence.applianceRuntime,
   importManual: require('../services/importApplianceManual')({items:service,Document:models.UserDocument,vectorService:require('../services/userDocumentVectorService')})
+});
+const specialistFallback=require('../services/manualSpecialistFallback')({items:service,agents});
+const synthesisEnabled=process.env.HT_APPLIANCE_ANSWER_SYNTHESIS_ENABLED==='true' &&
+  require('../config/env').ai.OpenAIKey && require('../config/env').ai.OpenAIKey!=='demo-disabled';
+assistance=require('../services/applianceQuestionService')({items:service,fallback:specialistFallback,
+  ...(synthesisEnabled?{answer:(question,source)=>intelligence.answer(question,[{id:source.id,text:require('../services/itemSourceExcerpt')(source.text,question)}])}:{})
 });
 router.get('/items/:itemId/agent/latest', route(r => applianceAgent.latest(r.user.id,r.params.propertyId,r.params.itemId)));
 router.post('/items/:itemId/manual-search', costly, route(r => agents.invoke({

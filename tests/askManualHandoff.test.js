@@ -60,3 +60,12 @@ test('guest and signed-in Ask offer the same navigation action without search or
   await request(api.handleChat,{user:{id:7},body:{...body,propertyId:99}},404);
   assert.equal(saved.length,2);
 });
+
+test('remembered appliance context scopes only appliance intent and never ordinary Ask',()=>{
+ const {scopeForRequest}=require('../services/askManualHandoff');
+ const context={homeId:42,itemId:8};
+ assert.deepEqual(scopeForRequest('How do I clean the drawer?',null,context),{offered:true,propertyId:42});
+ assert.deepEqual(scopeForRequest('What are conveyancing fees?',null,context),{offered:false,propertyId:null});
+ assert.deepEqual(scopeForRequest('What does this survey say?',9,context),{offered:false,propertyId:9});
+ assert.deepEqual(scopeForRequest('How do I clean the drawer?',9,context),{offered:false,propertyId:9});
+});

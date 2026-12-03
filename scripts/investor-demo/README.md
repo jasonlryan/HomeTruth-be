@@ -183,3 +183,33 @@ once to add the sponsor and programme-manager accounts/assignments and publish t
 expanded manifest. Existing programme/campaign/member/event IDs, analyst/auditor
 identities and passwords are preserved. Recovery accepts only the known previous demo
 labels before applying the names above; no participant activity is rewritten.
+
+## KAN-42 appliance questions
+
+With the typed Ask handoff enabled, appliance usage questions delegate to the
+property-scoped `/items/assistance` operation. The server resolves the authorised
+physical item and preserves the original question through any necessary choice.
+It reads an existing suitable private manual first. Missing evidence uses the
+known official-product adapter, then a bounded, transient PDF read. The approved
+exact-product-page association may designate a family manual; the answer shows
+that provenance and retains model-dependent qualifications. This does not relax
+the separate permanent-import validator or establish latest-edition status.
+
+The default demo performs no generation or specialist spend. Its extractive
+answer mode requires one uniquely relevant, complete numbered instruction
+section identified from PDF heading structure, with an exact source quotation.
+Negation, numeric settings, ambiguous headings and unsupported tasks return an
+explicit unknown. This is a bounded procedure-reading capability, not general
+appliance diagnosis or unrestricted setting recommendations. A separately
+configured `HT_APPLIANCE_ANSWER_SYNTHESIS_ENABLED=true` with a legitimate provider
+credential can use the existing source-answer operation; it is off by default and
+is not enabled by the isolated investor launcher.
+
+When deterministic lookup misses, the existing specialist operation remains
+behind `APPLIANCE_AGENT_ENABLED`, write permission, scoped explicit confirmation,
+version and request-key checks, and ordinary GBP admission. Provider snippets do
+not support an answer: the resulting PDF must pass the strict full-model and
+operating-text checks. No answer request automatically writes a document, an
+appliance association or a retrieval point. Keeping a supported official
+reference, or importing a strict specialist candidate, remains a separate
+explicit save action. Source URLs and runtime selection are server-owned.
