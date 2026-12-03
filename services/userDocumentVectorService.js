@@ -367,25 +367,33 @@ class UserDocumentVectorService {
             // Vector payloads can outlive rollback, deletion or failed cleanup. SQL owns access.
             const { UserDocument } = require('../models');
             const candidates = this.formatSearchResults(searchResult);
+            if (!candidates.length) return [];
             const documents = await UserDocument.findAll({
                 where: {
                     id: [...new Set(candidates.map(result => result.metadata.document_id))],
                     user_id: this.normalizePositiveInteger(userId, 'userId'),
                     is_active: true
-                }
+                },
+                attributes: ['id', 'vector_ids']
             });
             let allowed = new Map(documents.map(document => [Number(document.id), document]));
             const propertyId = filters.accessPropertyId || filters.propertyId || filters.property_id;
             if (propertyId) {
                 const PropertyDocumentService = require('./propertyDocumentService');
-                const links = await PropertyDocumentService.listPropertyDocuments(userId, propertyId);
-                const linkedIds = new Set(links.map(link => Number(link.document?.id)));
+                const linkedIds = new Set(await PropertyDocumentService.listAccessibleDocumentIds(
+                    userId, propertyId, [...allowed.keys()]
+                ));
                 allowed = new Map([...allowed].filter(([id]) => linkedIds.has(id)));
             }
             return candidates.filter(result => {
                 const document = allowed.get(Number(result.metadata.document_id));
                 // Only chunks recorded after indexing are usable; failed metadata writes stay hidden.
-                return document && Array.isArray(document.vector_ids) && document.vector_ids.includes(result.id);
+                if (!document) return false;
+                let ids = document.vector_ids;
+                if (typeof ids === 'string') {
+                    try { ids = JSON.parse(ids); } catch { return false; }
+                }
+                return Array.isArray(ids) && ids.some(id => String(id) === String(result.id));
             });
 
         } catch (error) {

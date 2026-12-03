@@ -171,7 +171,7 @@ test('search excludes inactive, foreign, orphaned and unrecorded vector chunks; 
       assert.equal(where.user_id, 7); assert.equal(where.is_active, true);
       if (sqlFailure) throw Error('SQL unavailable');
       // Rows 2/3/4 represent deleted, foreign-owned and absent documents respectively.
-      return [{ id: 1, vector_ids: ['chunk-1'] }, { id: 5, vector_ids: [] }];
+      return [{ id: 1, vector_ids: JSON.stringify(['chunk-1']) }, { id: 5, vector_ids: [] }];
     } } }
   });
   const results = await service.searchUserDocumentsByEmbedding([1], 7);
@@ -189,10 +189,10 @@ test('SQL property recheck supports later-linked global uploads and fails closed
       return [{ id: 'chunk', payload: { document_id: 1, user_id: 7, text: 'evidence' } }];
     } } },
     '../models': { UserDocument: { findAll: async () => [{ id: 1, vector_ids: ['chunk'] }] } },
-    './propertyDocumentService': { listPropertyDocuments: async (userId, propertyId) => {
+    './propertyDocumentService': { listAccessibleDocumentIds: async (userId, propertyId, ids) => {
       assert.equal(userId, 7); assert.equal(propertyId, 10);
       if (revoked) throw Error('Property access revoked');
-      return [{ document: { id: 1 } }];
+      assert.equal(ids[0], 1); return [1];
     } }
   });
   const filters = { documentIds: [1], accessPropertyId: 10 };
@@ -213,4 +213,22 @@ test('unified property retrieval passes live SQL scope without demanding a prope
   await service.assembleAssistantContext({ query: 'survey', userId: 7, propertyId: 10, includeGeneralKnowledge: false });
   assert.equal(received.accessPropertyId, 10); assert.equal(received.documentIds[0], 1);
   assert.equal(received.propertyId, undefined);
+});
+
+test('candidate link recheck uses shared read permission and fetches only requested link IDs', async () => {
+  let permission = 'read'; let calls = 0;
+  const service = load('services/propertyDocumentService.js', {
+    '../models': { UserDocument: {},
+      PropertyPerson: { findOne: async () => permission ? { permission_level: permission } : null },
+      PropertyDocument: { findAll: async ({ where, attributes }) => {
+        calls++; assert.equal(where.property_id, 10); assert.equal(where.user_document_id[0], 22);
+        assert.equal(where.is_active, true); assert.equal(attributes.length, 1); assert.equal(attributes[0], 'user_document_id');
+        return [{ user_document_id: 22 }];
+      } }
+    }, './pilotAnalyticsService': {}
+  });
+  assert.equal((await service.listAccessibleDocumentIds(7, 10, [22]))[0], 22);
+  permission = null;
+  await assert.rejects(service.listAccessibleDocumentIds(7, 10, [22]), { statusCode: 404 });
+  assert.equal(calls, 1);
 });
