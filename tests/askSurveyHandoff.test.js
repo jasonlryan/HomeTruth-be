@@ -46,6 +46,10 @@ test('survey Ask bypasses all generic retrieval for guest and authenticated call
   assert.equal(unsupported.surveyResult.status,'unsupported');
   assert.equal(unsupported.actions,undefined);
   assert.equal(calls.length,2,'unsupported operations never execute the findings service');
+  existing.property_id=null;existing.action={actionId:handoff.actionId};
+  rows=[{id:9,user_id:7,property_id:55,userMessage:'An authorised later home question',conversation_id:existing.conversation_id}];
+  await request('handleChat',{user:{id:7},body:{userMessage:body.userMessage,surveyContext:{chatHistoryId:1}}});
+  assert.equal(calls.at(-1)[1].propertyId,55,'claimed unscoped survey turn reuses the revalidated durable conversation scope');
   rows=[{user_message:'What did my survey flag? Secret address',assistant_reply:'Secret detail',action:{actionId:handoff.actionId}}];
   await request('handleAnonymousChat',{body:{userMessage:'What is stamp duty?',sessionId:'general'}});
   assert.equal(JSON.stringify(aiCalls).includes('Secret'),false,'private survey turns stay out of later generic prompts');

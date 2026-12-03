@@ -295,8 +295,11 @@ const chatController = {
           if (selectedPropertyId) await UnifiedRetrievalService.requirePropertyMembership(user_id, selectedPropertyId);
           currentConversationId = existingSurveyChat.conversation_id;
           previousChats = await ChatHistory.findAll({where:{user_id:parseInt(user_id),conversation_id:currentConversationId},order:[['createdAt','ASC']]});
-          previousChats = chatScope.resolve(selectedPropertyId, previousChats).history;
           messageCount = previousChats.length;
+          const surveyScope = chatScope.resolve(selectedPropertyId, previousChats);
+          selectedPropertyId = surveyScope.propertyId;
+          previousChats = surveyScope.history;
+          if (selectedPropertyId) await UnifiedRetrievalService.requirePropertyMembership(user_id, selectedPropertyId);
         }
         const supportedSurveyOperation = surveyHandoff.isFindingsRequest(userMessage);
         const result = !supportedSurveyOperation
