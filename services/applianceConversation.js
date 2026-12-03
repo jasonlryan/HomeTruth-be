@@ -1,7 +1,8 @@
 const {ItemError,id}=require('./itemContract');
+const {isDeepStrictEqual}=require('node:util');
 const handoff=require('./askManualHandoff');
 const conflict=()=>new ItemError('The appliance conversation changed. Reload it before continuing.',409);
-const same=(left,right)=>JSON.stringify(left ?? null)===JSON.stringify(right ?? null);
+const same=(left,right)=>isDeepStrictEqual(left ?? null,right ?? null);
 
 function checkChat(chat,userQuestion,homeId,itemId) {
   if(!chat || chat.userMessage !== userQuestion || !handoff.offerForStoredReply(chat).actions) {

@@ -59,3 +59,8 @@ test('conflicting concurrent clarification fails under the lock; same choice is 
     assert.equal(f.writes.length,0);
   }
 });
+
+test('MySQL JSON key reordering does not cause a replay update',async()=>{
+  const f=fixture({action:{selection:'resolved',itemId:8,homeId:42,actionId:'find_appliance_manual'},userMessage:question});
+  await resolve(f.args);assert.equal(f.writes.length,0);
+});
