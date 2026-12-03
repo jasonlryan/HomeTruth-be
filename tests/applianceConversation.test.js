@@ -42,7 +42,7 @@ test('failed permission/evidence checks cannot persist a selected item',async()=
 test('persisted home cannot be rebound and resolved item cannot be silently replaced',async()=>{
   for(const action of [resolved(43),resolved(42,9)]) {
     const f=fixture({action,userMessage:question});
-    await assert.rejects(resolve(f.args),error=>error.statusCode===409);
+    await assert.rejects(resolve(f.args),error=>error.statusCode===409 && error.code==='APPLIANCE_CONVERSATION_CONFLICT');
     assert.equal(f.calls.length,1);assert.equal(f.writes.length,0);
   }
 });
@@ -55,7 +55,7 @@ test('conflicting concurrent clarification fails under the lock; same choice is 
     const f=fixture({action:{actionId:'find_appliance_manual',homeId:42},userMessage:question});
     f.args.assistance.resolve=async()=>{f.row.action=resolved(42,concurrentItem);return {status:'ready',itemId:8};};
     if(concurrentItem===8) await resolve(f.args);
-    else await assert.rejects(resolve(f.args),error=>error.statusCode===409);
+    else await assert.rejects(resolve(f.args),error=>error.statusCode===409 && error.code==='APPLIANCE_CONVERSATION_CONFLICT');
     assert.equal(f.writes.length,0);
   }
 });

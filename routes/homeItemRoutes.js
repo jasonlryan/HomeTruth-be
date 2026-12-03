@@ -61,7 +61,8 @@ const route = fn => async (req, res) => {
   } catch (e) {
     res.status(e.statusCode || 500).json({
       success: false,
-      message: e.statusCode ? e.message : 'The item request could not be completed.'
+      message: e.statusCode ? e.message : 'The item request could not be completed.',
+      ...(e.code === 'APPLIANCE_CONVERSATION_CONFLICT' ? {code:e.code} : {})
     });
   }
 };

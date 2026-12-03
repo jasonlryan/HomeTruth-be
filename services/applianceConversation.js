@@ -1,7 +1,7 @@
 const {ItemError,id}=require('./itemContract');
 const {isDeepStrictEqual}=require('node:util');
 const handoff=require('./askManualHandoff');
-const conflict=()=>new ItemError('The appliance conversation changed. Reload it before continuing.',409);
+const conflict=()=>Object.assign(new ItemError('The appliance conversation changed. Reload it before continuing.',409),{code:'APPLIANCE_CONVERSATION_CONFLICT'});
 const same=(left,right)=>isDeepStrictEqual(left ?? null,right ?? null);
 
 function checkChat(chat,userQuestion,homeId,itemId) {
