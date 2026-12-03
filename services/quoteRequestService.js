@@ -1,4 +1,5 @@
 const db = require('../config/database');
+const { isDeepStrictEqual } = require('node:util');
 const { PropertyPerson, PropertyTask, EvidenceSource, PropertyDocument } = require('../models');
 const { QuoteRequest, QuoteDispatch, ContractorQuotation } = require('../models/quoteRequest');
 const survey = require('./surveyPassageService');
@@ -32,10 +33,13 @@ async function source(userId, propertyId, taskId, transaction) {
   if (!link) throw new QuoteError('The survey link is unavailable.', 409);
   const page = await survey.getPage(userId, evidence.user_document_id, evidence.page_number, { transaction });
   if (!survey.selectionMatchesPage(page, evidence.locator)) throw new QuoteError('The survey passage changed. Review the source again.', 409);
-  const snapshot = { documentId: evidence.user_document_id, evidenceSourceId: evidence.id, pageNumber: evidence.page_number, ...evidence.locator, excerpt: page.text.slice(evidence.locator.start, evidence.locator.end) };
+  const snapshot = { documentId: evidence.user_document_id, evidenceSourceId: evidence.id, pageNumber: evidence.page_number, start: evidence.locator.start, end: evidence.locator.end, digest: evidence.locator.digest, excerpt: page.text.slice(evidence.locator.start, evidence.locator.end) };
   return { task, evidence, snapshot };
 }
-function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+function same(a, b) { return isDeepStrictEqual(a, b); }
+function withoutSource(result) {
+  return { ...result, evidence_snapshot: null, dispatches: result.dispatches.map(delivery => ({ ...delivery, payload: { recipientName: delivery.payload.recipientName, recipientEmail: delivery.payload.recipientEmail, scope: delivery.payload.scope, synthetic: true } })) };
+}
 const data = row => row.toJSON ? row.toJSON() : row;
 async function details(row, transaction) {
   const dispatches = await QuoteDispatch.findAll({ where: { quote_request_id: row.id }, order: [['id', 'ASC']], transaction });
@@ -54,7 +58,9 @@ async function run(userId, propertyId, taskId, body, action) {
       let evidenceAvailable = true;
       try { const current = await source(userId, propertyId, taskId, transaction); if (row && !same(current.snapshot, row.evidence_snapshot)) evidenceAvailable = false; }
       catch (error) { if (!error.statusCode || error.statusCode >= 500) throw error; evidenceAvailable = false; }
-      return row ? { ...await details(row, transaction), evidenceAvailable } : { request: null, evidenceAvailable };
+      if (!row) return { request: null, evidenceAvailable };
+      const result = await details(row, transaction);
+      return { ...(evidenceAvailable ? result : withoutSource(result)), evidenceAvailable };
     }
     const current = await source(userId, propertyId, taskId, transaction);
     if (action === 'save') {

@@ -126,3 +126,22 @@ test('reconciles only the original ambiguous delivery without creating another; 
     }
   }
 });
+test('revoked or changed evidence redacts the saved excerpt and all dispatch snapshots', async () => {
+  for (const changed of [false, true]) {
+    const { run, state } = harness(); await run('save', draft); await run('approve', { revision: 1 }); await run('dispatch', dispatch);
+    if (changed) state.digest = 'b'.repeat(64); else state.available = false;
+    const result = await run('read');
+    assert.equal(result.evidenceAvailable, false);
+    assert.equal(result.evidence_snapshot, null);
+    assert.equal(result.dispatches[0].payload.evidence, undefined);
+    assert.equal(JSON.stringify(result).includes('stainin'), false);
+    assert.equal(result.dispatches[0].payload.recipientEmail, draft.recipientEmail);
+  }
+});
+test('database JSON key reordering preserves semantic approval binding', async () => {
+  const { run, state } = harness(); await run('save', draft);
+  state.requests[0].evidence_snapshot = Object.fromEntries(Object.entries(state.requests[0].evidence_snapshot).reverse());
+  await run('approve', { revision: 1 });
+  await run('dispatch', dispatch);
+  assert.equal(state.dispatches.length, 1);
+});
