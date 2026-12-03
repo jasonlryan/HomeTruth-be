@@ -1,7 +1,8 @@
 const service = require('../services/surveyFindingService');
 exports.getSurveyFindings = async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
-    const data = await service.answer(req.user.id, { propertyId: req.query.propertyId, documentId: req.query.documentId });
+    const data = await service.answer(req.user.id, { propertyId: req.query.propertyId, documentId: req.query.documentId, topic: req.query.topic });
     return res.json({ success: true, data });
   } catch (error) {
     const status = error instanceof service.SurveyFindingError ? error.statusCode : 500;

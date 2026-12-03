@@ -271,11 +271,9 @@ const chatController = {
           ? {status:'unsupported', message:'I can check survey findings here. This request needs a different document operation.'}
           : await require('../../services/surveyFindingService').answer(user_id, {
           propertyId: selectedPropertyId || req.body.surveyContext?.propertyId,
-          documentId: req.body.surveyContext?.documentId
+          documentId: req.body.surveyContext?.documentId,
+          question: userMessage
         });
-        if (result.status === 'answered' && surveyHandoff.isTopicalRequest(userMessage)) {
-          result.message = 'These are the survey findings I can verify. I cannot yet isolate an answer to that specific part of your question.';
-        }
         const surveyTurn = {user_id:parseInt(user_id), conversation_id:currentConversationId, userMessage,
           assistantReply: !supportedSurveyOperation ? result.message : surveyHandoff.signedInReply,
           action: !supportedSurveyOperation ? null : surveyHandoff.actionForRequest(result)};
