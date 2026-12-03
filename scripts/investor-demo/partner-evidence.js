@@ -792,6 +792,28 @@ async function recoveryTest() {
     fixture = await seed(settings);
     const originalId = fixture.programmeId;
     const originalPassword = fixture.password;
+    const originalCampaigns = { ...fixture.campaigns };
+    const populationIdentity = async () => {
+      const cohorts = await M.PartnerCohort.findAll({
+        where: { partner_programme_id: fixture.programmeId },
+        attributes: ["id"],
+        raw: true,
+      });
+      const members = await M.CohortMember.findAll({
+        where: { partner_cohort_id: cohorts.map((c) => c.id) },
+        attributes: ["id", "user_id"],
+        order: [["id", "ASC"]],
+        raw: true,
+      });
+      const events = await M.PilotEvent.findAll({
+        where: { partner_programme_id: fixture.programmeId },
+        attributes: ["id", "cohort_member_id", "event_name"],
+        order: [["id", "ASC"]],
+        raw: true,
+      });
+      return JSON.stringify([members, events]);
+    };
+    const originalPopulation = await populationIdentity();
     const legacyIds = Object.fromEntries(
       legacyStaffRoles.map((role) => [role, fixture.staff[role].id]),
     );
@@ -848,6 +870,11 @@ async function recoveryTest() {
     });
     fixture = await seed(settings);
     assert.equal(fixture.programmeId, originalId);
+    assert.deepEqual(fixture.campaigns, originalCampaigns);
+    assert(
+      (await populationIdentity()) === originalPopulation,
+      "Role/name upgrade must preserve member and activity identities",
+    );
     for (const role of legacyStaffRoles)
       assert.equal(fixture.staff[role].id, legacyIds[role]);
     assert(

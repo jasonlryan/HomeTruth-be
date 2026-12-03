@@ -171,7 +171,7 @@ They share the generated private manifest password and keep the existing email p
 | sponsor | sponsor.evidence.demo@example.invalid | Programme overview, aggregate evidence and export |
 | programme_manager | programme_manager.evidence.demo@example.invalid | Programme overview, evidence/export and programme access audit |
 | analyst | analyst.evidence.demo@example.invalid | Programme overview, aggregate evidence and export |
-| privacy_auditor | privacy_auditor.evidence.demo@example.invalid | Definitions/access audit only; no metrics or export |
+| privacy_auditor | privacy_auditor.evidence.demo@example.invalid | Programme overview, definitions/access audit; no metrics or export |
 
 The existing HomeTruth admin (`admin.demo@example.invalid`, credentials in private
 `local.env`) manages partnerships through the HT admin workspace. It is distinct
