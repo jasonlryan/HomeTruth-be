@@ -5,12 +5,15 @@ const path = require('node:path');
 const vm = require('node:vm');
 const handoff = require('../services/askSurveyHandoff');
 test('recognises personal survey findings narrowly', () => {
-  for (const q of ['What did my survey flag?', 'What did my survey say about the roof?', 'Does my survey flag damp?', 'What does the building survey say?', 'Summarise our survey', 'Show my survey findings']) assert.equal(handoff.isSurveyRequest(q),true,q);
-  for (const q of ['What is a survey?', 'Find a surveyor', 'What did my customer survey flag?', 'Do not read my survey', 'What does my warranty say?']) assert.equal(handoff.isSurveyRequest(q),false,q);
+  for (const q of ['What did my survey flag?', 'What did my survey say about the roof?', 'Does my survey flag damp?', 'Don’t search the web. What did my survey flag?', 'What does the building survey say?', 'Summarise our survey', 'Show my survey findings']) assert.equal(handoff.isSurveyRequest(q),true,q);
+  assert.equal(handoff.isFindingsRequest('Upload my survey'),false);
+  assert.equal(handoff.isFindingsRequest('Show me my survey'),false);
+  for (const q of ['What is a survey?', 'Find a surveyor', 'What did my customer survey flag?', 'What does my warranty say?']) assert.equal(handoff.isSurveyRequest(q),false,q);
 });
 test('survey Ask bypasses all generic retrieval for guest and authenticated callers; stores no evidence', async () => {
   const saved=[]; const calls=[];
-  const history={count:async()=>0, findAll:async()=>[], create:async value=>{saved.push(value);return {...value,id:1};}};
+  let existing;
+  const history={count:async()=>0, findAll:async()=>[], findOne:async ({where})=>where.id===1&&where.user_id===7?existing:null, create:async value=>{saved.push(value);return {...value,id:1};}};
   const result={status:'answered',message:'Private defect',propertyId:42,documentId:8,findings:[{text:'Private defect',citation:{excerpt:'Secret'}}]};
   const deps={openai:class {},sequelize:{Op:{}}, '../../config/env':{ai:{OpenAIKey:'test'}},
     '../../models/index':{User:{findByPk:async()=>({id:7})},ChatHistory:history,GuestChatSession:history},
@@ -31,6 +34,16 @@ test('survey Ask bypasses all generic retrieval for guest and authenticated call
   assert.equal(JSON.stringify(saved).includes('Private defect'),false);
   assert.deepEqual(JSON.parse(JSON.stringify(calls)),[[7,{propertyId:42,documentId:8}]]);
   assert.deepEqual(handoff.offerForStoredReply(saved[1]).actions,auth.actions);
+  existing={...saved[1],update:async value=>{Object.assign(existing,value);return existing;}};
+  const continued=await request('handleChat',{user:{id:7},body:{...body,surveyContext:{documentId:8,chatHistoryId:1}}});
+  assert.equal(continued.conversation_id,existing.conversation_id);
+  assert.equal(saved.length,2,'continuation updates original turn');
+  assert.equal(existing.action.documentId,8);
+  assert.equal(JSON.stringify(existing).includes('Private defect'),false);
+  const unsupported=await request('handleChat',{user:{id:7},body:{userMessage:'Upload my survey',search_web:true}});
+  assert.equal(unsupported.surveyResult.status,'unsupported');
+  assert.equal(unsupported.actions,undefined);
+  assert.equal(calls.length,2,'unsupported operations never execute the findings service');
 });
 
 test('guest claim strips all survey context and evidence',async()=>{

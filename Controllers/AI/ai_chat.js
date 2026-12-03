@@ -174,7 +174,7 @@ const chatController = {
       }
   
       // Generate conversation ID for new conversations
-      const currentConversationId = conversation_id || `conv_${Date.now()}_${user_id}`;
+      let currentConversationId = conversation_id || `conv_${Date.now()}_${user_id}`;
   
       // Parallelize initial database queries for better performance
       const [userExists, messageCountResult, previousChatsResult] = await Promise.all([
@@ -256,16 +256,29 @@ const chatController = {
   
       if (surveyHandoff.isSurveyRequest(userMessage)) {
         // Private survey prompts never reach generic AI, embeddings or web search.
-        const result = await require('../../services/surveyFindingService').answer(user_id, {
+        let existingSurveyChat = null;
+        if (req.body.surveyContext?.chatHistoryId != null) {
+          existingSurveyChat = await ChatHistory.findOne({where:{id:req.body.surveyContext.chatHistoryId, user_id:parseInt(user_id)}});
+          if (!existingSurveyChat || existingSurveyChat.action?.actionId !== surveyHandoff.actionId || existingSurveyChat.userMessage !== userMessage) {
+            return res.status(404).json({success:false,message:'Survey conversation not found'});
+          }
+          currentConversationId = existingSurveyChat.conversation_id;
+        }
+        const result = !surveyHandoff.isFindingsRequest(userMessage)
+          ? {status:'unsupported', message:'I can check survey findings here. This request needs a different document operation.'}
+          : await require('../../services/surveyFindingService').answer(user_id, {
           propertyId: selectedPropertyId || req.body.surveyContext?.propertyId,
           documentId: req.body.surveyContext?.documentId
         });
         if (result.status === 'answered' && surveyHandoff.isTopicalRequest(userMessage)) {
           result.message = 'These are the survey findings I can verify. I cannot yet isolate an answer to that specific part of your question.';
         }
-        const savedChat = await ChatHistory.create({user_id: parseInt(user_id),
-          conversation_id: currentConversationId, userMessage,
-          assistantReply: 'HomeTruth can check the survey findings for this home.', action: surveyHandoff.actionForRequest(result), is_saved});
+        const surveyTurn = {user_id:parseInt(user_id), conversation_id:currentConversationId, userMessage,
+          assistantReply: result.status === 'unsupported' ? result.message : 'HomeTruth can check the survey findings for this home.',
+          action: result.status === 'unsupported' ? null : surveyHandoff.actionForRequest(result)};
+        const savedChat = existingSurveyChat
+          ? await existingSurveyChat.update(surveyTurn)
+          : await ChatHistory.create({...surveyTurn,is_saved});
         const chatHistory = [...previousChats, savedChat].map(chat => ({id:chat.id,
           userMessage:chat.userMessage, assistantReply:chat.assistantReply,
           ...surveyHandoff.offerForStoredReply(chat),
