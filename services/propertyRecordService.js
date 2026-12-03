@@ -1,3 +1,4 @@
+const hasCurrentReadPermission = require("./propertyReadPermission");
 const crypto = require("crypto");
 const {
   Property,
@@ -194,10 +195,10 @@ const buildProfile = async (property, relationship, options = {}) => {
         transaction: options.transaction,
       }),
       PropertyDocumentService.listLinkedDocumentsForProperty(property.id, {
-        transaction: options.transaction,
+        transaction: options.transaction, userId: relationship.user_id,
       }),
       PropertyFactService.listCurrentFactsForProperty(property.id, {
-        transaction: options.transaction,
+        transaction: options.transaction, userId: relationship.user_id,
       }),
     ]);
 
@@ -278,7 +279,7 @@ class PropertyRecordService {
     });
 
     return Promise.all(
-      relationships.map((relationship) =>
+      relationships.filter(relationship => hasCurrentReadPermission(relationship)).map((relationship) =>
         buildProfile(relationship.Property, relationship)
       )
     );
@@ -286,7 +287,7 @@ class PropertyRecordService {
 
   static async getPropertyRecord(userId, propertyId) {
     const relationship = await getActiveRelationship(propertyId, userId);
-    if (!relationship) {
+    if (!hasCurrentReadPermission(relationship)) {
       throw new PropertyRecordError("Property record not found", 404);
     }
 
@@ -300,7 +301,7 @@ class PropertyRecordService {
 
   static async updatePropertyRecord(userId, propertyId, payload) {
     const relationship = await getActiveRelationship(propertyId, userId);
-    if (!relationship) {
+    if (!hasCurrentReadPermission(relationship)) {
       throw new PropertyRecordError("Property record not found", 404);
     }
 

@@ -1,3 +1,4 @@
+const hasCurrentReadPermission = require("./propertyReadPermission");
 const { Op } = require("sequelize");
 const OpenAIEmbeddingService = require("./openaiEmbeddingService");
 const UserDocumentVectorService = require("./userDocumentVectorService");
@@ -204,7 +205,7 @@ class UnifiedRetrievalService {
       },
     });
 
-    if (!relationship) {
+    if (!hasCurrentReadPermission(relationship)) {
       throw new UnifiedRetrievalAccessError("Property record not found", 404);
     }
 

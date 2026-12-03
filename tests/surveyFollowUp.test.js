@@ -8,10 +8,10 @@ function fixture() {
  const survey={normalizeSelection:v=>v,findActiveLink:async()=>state.link,
   getPage:async()=>{state.reads++;return {};},selectionMatchesPage:()=>state.pageValid,
   selectionMatchesSource:async()=>true};
- const models={PropertyPerson:{findOne:async()=>state.role?{permission_level:state.role}:null},
+ const models={PropertyPerson:{findOne:async()=>state.role?{relationship_status:'active',permission_level:state.role}:null},
   PropertyTask:{findOne:async()=>state.existing,create:async value=>{state.creates++;return {id:8,...value};}},
   PropertyTaskStatusEvent:{create:async()=>{}}};
- const deps={'sequelize':{Op:{}},'../config/database':{transaction:async fn=>fn({LOCK:{UPDATE:'UPDATE'}})},'../models':models,
+ const deps={'./propertyReadPermission':require('../services/propertyReadPermission'),'./propertyContextSourceAccess':()=>({prepare:async()=>{},task:async()=>true}),'sequelize':{Op:{}},'../config/database':{transaction:async fn=>fn({LOCK:{UPDATE:'UPDATE'}})},'../models':models,
   './surveyPassageService':survey,'./propertyDocumentService':{linkUserDocumentToProperty:async()=>{state.links++;return {id:4};}},
   './propertyFactService':{createEvidenceSource:async()=>({id:11})},'./pilotAnalyticsService':{}};
  const sandbox={module:{exports:{}},require:name=>{assert.ok(name in deps,name);return deps[name];}};
