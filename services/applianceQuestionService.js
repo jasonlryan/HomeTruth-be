@@ -81,23 +81,50 @@ module.exports=function({items,resolve=resolveManual,fetchPdf=download,parse=par
       source={id:'vault:'+doc.id,kind:'vault',documentId:doc.id,title:doc.name,...(await parseSaved(doc,parse)),match:'exact_model_in_text',edition:doc.ai_analysis?.edition || null};
     } else {
       await items.permission(user,home,true);
-      let link=item.manufacturerManualLink;
-      if(!link) {
+      const checkCurrent=async()=>{
+        const current=await items.get(user,home,item.id);
+        if(current.version!==version || current.record.identity.brand!==identity.brand || current.record.identity.model!==identity.model) throw new ItemError('The appliance changed. Ask again to use its current identity.',409);
+        await items.permission(user,home,true);
+      };
+      const readLink=async(link,specialist=false)=>{
+        const fetched=await fetchPdf(link.manualUrl,domainsFor(identity.brand));
+        let parsed;
+        try {parsed=await parse(fetched.buffer);}
+        catch(error) {
+          // Only unreadable PDF transport/content can be repaired. Bounded reads,
+          // explicit policy failures and integrity errors remain hard failures.
+          if(error.statusCode)throw error;
+          throw Object.assign(new ItemError('The public manual could not be read.',502),{code:'MANUAL_SOURCE_UNAVAILABLE'});
+        }
+        if(!parsed.text?.trim())throw Object.assign(new ItemError('The public manual has no readable text.',502),{code:'MANUAL_SOURCE_UNAVAILABLE'});
+        const match=specialist ? (isOperatingManual(parsed.text,identity.model)?'exact_model_in_text':null) : validateOfficialText(parsed.text,identity);
+        if(!match)throw new ItemError('The specialist result did not provide verified exact-model operating instructions.',422);
+        return {id:'official:'+identity.model,kind:'official',title:identity.brand+' operating manual',sourceUrl:link.sourceUrl,manualUrl:link.manualUrl,...parsed,match,edition:null,referenceSaveSupported:!specialist};
+      };
+      const unavailable=error=>error.code==='MANUAL_SOURCE_UNAVAILABLE';
+      const registered=item.manufacturerManualLink;
+      if(registered) {
+        try {source=await readLink(registered);}
+        catch(error) {if(!unavailable(error))throw error;}
+      }
+      if(!source) {
+        await checkCurrent();
+        let link;
         try {link=await resolve(identity);}
         catch(error) {if(error.statusCode!==502)throw error;}
+        // Do not repeatedly fetch the registered URL after it already failed.
+        if(link && link.manualUrl!==registered?.manualUrl) {
+          try {source=await readLink(link);}
+          catch(error) {if(!unavailable(error))throw error;}
+        }
       }
-      let specialist=false;
-      if(!link) {
+      if(!source) {
+        await checkCurrent();
         const alternative=await fallback({user,home,item,question,confirmation:payload.searchConfirmation});
         if(!alternative.candidate)return {...base,...alternative};
-        link={manualUrl:alternative.candidate.url,sourceUrl:alternative.candidate.url};specialist=true;
+        source=await readLink({manualUrl:alternative.candidate.url,sourceUrl:alternative.candidate.url},true);
         saveManual={runId:alternative.runId,candidateIndex:alternative.candidateIndex};
       }
-      const fetched=await fetchPdf(link.manualUrl,domainsFor(identity.brand));
-      const parsed=await parse(fetched.buffer);
-      const match=specialist ? (isOperatingManual(parsed.text,identity.model)?'exact_model_in_text':null) : validateOfficialText(parsed.text,identity);
-      if(!match)throw new ItemError('The specialist result did not provide verified exact-model operating instructions.',422);
-      source={id:'official:'+identity.model,kind:'official',title:identity.brand+' operating manual',sourceUrl:link.sourceUrl,manualUrl:link.manualUrl,...parsed,match,edition:null,referenceSaveSupported:!specialist};
     }
     const revalidate=async()=>{
     // Revalidate the principal, item version and private source after network/parse work.
