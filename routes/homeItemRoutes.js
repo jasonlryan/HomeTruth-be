@@ -8,6 +8,8 @@ const Evidence = require('../models/homeItemEvidence');
 const service = require('../services/homeItemService')({
   Item,
   Evidence,
+  Task: models.PropertyTask,
+  TaskEvent: models.PropertyTaskStatusEvent,
   Person: models.PropertyPerson,
   Document: models.UserDocument,
   PropertyDocument: models.PropertyDocument,
@@ -67,6 +69,9 @@ router.get('/items', route(r => service.list(r.user.id, r.params.propertyId)));
 router.get('/items/:itemId/manufacturer-manual', costly, route(r => service.manufacturerManual(r.user.id, r.params.propertyId, r.params.itemId)));
 router.post('/items/:itemId/manufacturer-manual', costly, route(r => service.manufacturerManual(r.user.id, r.params.propertyId, r.params.itemId, r.body || {})));
 router.post('/items', route(r => service.create(r.user.id, r.params.propertyId, r.body)));
+const visits = require('../services/itemVisits')({ items: service, Item, Evidence, Task: models.PropertyTask, TaskEvent: models.PropertyTaskStatusEvent, db: require('../config/database') });
+router.post('/items/:itemId/visits', route(r => visits.append(r.user.id, r.params.propertyId, r.params.itemId, r.body)));
+
 router.post('/items/identify', costly,
 // Check home permission BEFORE accepting image bytes or invoking a paid service.
 (req, res, next) => service.permission(req.user.id, req.params.propertyId, true).then(() => next()).catch(e => res.status(e.statusCode || 500).json({
