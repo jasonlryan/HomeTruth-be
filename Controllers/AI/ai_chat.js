@@ -108,7 +108,7 @@ async function answerGuestQuestion(userMessage, currentSessionId) {
     order: [['createdAt', 'ASC']]
   });
 
-  const conversationHistory = previousMessages.flatMap((row) => [
+  const conversationHistory = previousMessages.filter(row => !surveyHandoff.isSurveyRequest(row.user_message) && row.action?.actionId !== surveyHandoff.actionId).flatMap((row) => [
     { role: 'user', content: row.user_message },
     { role: 'assistant', content: row.assistant_reply }
   ]);
@@ -215,7 +215,7 @@ const chatController = {
       // }
   
       // Build conversation history for OpenAI
-      const conversationHistory = previousChats.flatMap(chat => [
+      const conversationHistory = previousChats.filter(chat => !surveyHandoff.isSurveyRequest(chat.userMessage) && chat.action?.actionId !== surveyHandoff.actionId).flatMap(chat => [
         { role: 'user', content: chat.userMessage },
         { role: 'assistant', content: chat.assistantReply }
       ]);
