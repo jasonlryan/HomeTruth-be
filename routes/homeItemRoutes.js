@@ -61,12 +61,16 @@ const route = fn => async (req, res) => {
   } catch (e) {
     res.status(e.statusCode || 500).json({
       success: false,
-      message: e.statusCode ? e.message : 'The item request could not be completed.'
+      message: e.statusCode ? e.message : 'The item request could not be completed.',
+      ...(e.code === 'APPLIANCE_CONVERSATION_CONFLICT' ? {code:e.code} : {})
     });
   }
 };
 let assistance;
-router.post('/items/assistance', costly, route(r => assistance.resolve(r.user.id, r.params.propertyId, r.body)));
+router.post('/items/assistance', costly, route(r => require('../services/applianceConversation')({
+  ChatHistory:models.ChatHistory, assistance, userId:r.user.id,
+  homeId:r.params.propertyId, body:r.body
+})));
 router.get('/items', route(r => service.list(r.user.id, r.params.propertyId)));
 router.get('/items/:itemId/manufacturer-manual', costly, route(r => service.manufacturerManual(r.user.id, r.params.propertyId, r.params.itemId)));
 router.post('/items/:itemId/manufacturer-manual', costly, route(r => service.manufacturerManual(r.user.id, r.params.propertyId, r.params.itemId, r.body || {})));
