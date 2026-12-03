@@ -20,6 +20,7 @@ const GuestChatSession = sequelize.define("guest_chat_session", {
     type: DataTypes.TEXT,
     allowNull: false,
   },
+  action: {type: DataTypes.JSON, allowNull: true},
   createdAt: {
     type: DataTypes.DATE,
     allowNull: false,
