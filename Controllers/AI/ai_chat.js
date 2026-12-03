@@ -202,8 +202,8 @@ const chatController = {
         });
       }
   
-      const messageCount = messageCountResult;
-      const previousChats = previousChatsResult;
+      let messageCount = messageCountResult;
+      let previousChats = previousChatsResult;
   
       // Check conversation message limit (5 follow-up questions = 6 total messages including initial)
       // if (conversation_id && messageCount >= 6) {
@@ -263,6 +263,8 @@ const chatController = {
             return res.status(404).json({success:false,message:'Survey conversation not found'});
           }
           currentConversationId = existingSurveyChat.conversation_id;
+          previousChats = await ChatHistory.findAll({where:{user_id:parseInt(user_id),conversation_id:currentConversationId},order:[['createdAt','ASC']]});
+          messageCount = previousChats.length;
         }
         const supportedSurveyOperation = surveyHandoff.isFindingsRequest(userMessage);
         const result = !supportedSurveyOperation
@@ -284,10 +286,11 @@ const chatController = {
           userMessage:chat.userMessage, assistantReply:chat.assistantReply,
           ...surveyHandoff.offerForStoredReply(chat),
           ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))}));
+        const totalSurveyMessages = messageCount + (existingSurveyChat ? 0 : 1);
         return res.status(201).json({success:true, message:'Chat processed successfully', data:{
           ...surveyHandoff.offerForStoredReply(savedChat), conversation_id:currentConversationId,
           chatHistory, savedChat, is_saved, surveyResult:result,
-          remainingQuestions:Math.max(0, 5-messageCount), conversationEnded:messageCount+1>=6,
+          remainingQuestions:Math.max(0, 6-totalSurveyMessages), conversationEnded:totalSurveyMessages>=6,
           savedConversationsCount:savedConversationsCount+(is_saved&&!isConversationAlreadySaved?1:0),
           maxSavedConversations:3}});
       }
