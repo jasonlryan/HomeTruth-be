@@ -27,7 +27,7 @@ function extractFindings(text, citation, topic = null) {
   for (let i = 0; i < lines.length && findings.length < 8; i++) {
     const line = lines[i][0].trim();
     if (/^(?:[A-Z]\d*\s*[-:.]?\s*)?(?:roof|roofs|roofing|roof coverings?)(?:\s*[:.]?)$/i.test(line)) { roofSection = true; continue; }
-    if (/^(?:bathroom|kitchen|walls?|windows?|doors?|floors?|drainage|electrics)(?:\s*[:.]?)$/i.test(line)) roofSection = false;
+    if (/^(?:[A-Z]\d*\s*[-:.]?\s*)?(?:bathroom|kitchen|main walls?|walls?|windows?|doors?|floors?|drainage|electrics)(?:\s*[:.]?)$/i.test(line)) roofSection = false;
     const roofRelevant = /\b(roofs?|roofing|chimney|flashings?|gutters?)\b/i.test(line) || roofSection;
     if (topic === 'roof' && !roofRelevant) continue;
     if (!(topic === 'roof' ? roofRelevant : condition.test(line)) || !/\b(observed|found|noted|identified|visible|shows?|is|are|was|were|requires?|recommended|rating|has|have|could|inspected|inaccessible)\b/i.test(line)) continue;
@@ -38,6 +38,8 @@ function extractFindings(text, citation, topic = null) {
     while (endIndex + 1 < lines.length && endIndex - i < 10) {
       const next = lines[endIndex + 1][0].trim();
       const gap = text.slice(lines[endIndex].index + lines[endIndex][0].length, lines[endIndex + 1].index);
+      if (topic && /^(?:[A-Z]\d*\s*[-:.]?\s*)?(?:bathroom|kitchen|main walls?|walls?|windows?|doors?|floors?|drainage|electrics)(?:\s*[:.]?)$/i.test(next)) break;
+      if (topic && /\b(bathroom|kitchen|boundary wall)\b/i.test(next)) break;
       if (topic && condition.test(next) && !/\b(roof|roofing|tiles?|slates?|chimney|flashings?|gutters?|cause|repair|inspection|recommend)\b/i.test(next)) break;
       if (/^(?:observation|finding|section|building survey|survey findings)\b/i.test(next)) break;
       if (gap.includes('\f')) break;
@@ -150,7 +152,7 @@ async function answer(userId, options = {}) {
   }
   const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
   if (!relationship) throw new SurveyFindingError('Home unavailable.', 404);
-  if (findings.length) return { ...result, canFollowUp: ['contribute', 'manage', 'admin'].includes(relationship.permission_level), status: 'answered', message: 'These survey passages mention conditions or work and retain the survey’s qualifications. This is not a new diagnosis or a complete assessment.', findings };
+  if (findings.length) return { ...result, canFollowUp: ['contribute', 'manage', 'admin'].includes(relationship.permission_level), status: 'answered', message: topic === 'roof' ? 'These roof passages retain the survey’s observations and inspection limitations. This is not a new diagnosis or a complete assessment.' : 'These survey passages mention conditions or work and retain the survey’s qualifications. This is not a new diagnosis or a complete assessment.', findings };
   if (document.status === 'processing') return { ...result, status: 'processing', message: 'Your survey is still being processed. Try again when it is ready.' };
   return { ...result, status: 'unsupported', message: 'I could not establish supported findings from readable survey text or reviewed evidence. Upload a text-readable copy or review a passage from the survey.' };
 }

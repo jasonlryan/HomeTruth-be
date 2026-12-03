@@ -141,3 +141,9 @@ test('roof evidence includes slipped tiles, good condition, and scope limits but
  assert.equal(service.extractFindings('The bathroom tiles were cracked.',{},'roof').length,0);
  assert.equal(service.extractFindings('Roof coverings\nTwo slipped tiles were visible.',{},'roof')[0].text,'Two slipped tiles were visible.');
 });
+
+test('roof section ends before another component and does not quote bathroom decoy as roof evidence',()=>{
+ const {service}=fixture();
+ const findings=service.extractFindings('Roof coverings\nThe roof was in good condition.\nE4 Main walls\nA crack was observed.\nBathroom\nThe tiles were cracked.',{},'roof');
+ assert.equal(findings.length,1);assert.equal(findings[0].text,'The roof was in good condition.');
+});
