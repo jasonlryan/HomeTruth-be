@@ -365,12 +365,29 @@ const chatController = {
         throw openaiError;
       }
   
+      let applianceAction = null;
+      if (offerManual) {
+        applianceAction = manualHandoff.actionForRequest(selectedPropertyId);
+        const context = req.body.applianceContext;
+        if (context?.itemId != null && String(context.homeId) === String(selectedPropertyId)) {
+          if (!['string','number'].includes(typeof context.itemId)) {
+            throw new (require('../../services/itemContract').ItemError)('Invalid appliance identifier');
+          }
+          const scopedItem = await require('../../models/homeItem').findOne({where:{
+            id:require('../../services/itemContract').id(context.itemId), property_id:selectedPropertyId, archived:false
+          }});
+          if (scopedItem?.record?.category === 'appliance') {
+            applianceAction = manualHandoff.actionForRequest(selectedPropertyId, {homeId:selectedPropertyId,itemId:scopedItem.id});
+          }
+        }
+      }
       // Save to DB with conversation ID and is_saved flag
       const savedChat = await ChatHistory.create({
         user_id: parseInt(user_id),
         conversation_id: currentConversationId,
         userMessage,
         assistantReply,
+        action: applianceAction,
         is_saved: is_saved
       });
 
@@ -405,13 +422,15 @@ const chatController = {
       const chatHistoryArray = previousChats.map(chat => ({
         id: chat.id,
         userMessage: chat.userMessage,
-        assistantReply: chat.assistantReply
+        assistantReply: chat.assistantReply,
+        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
       }));
       // Add the newly saved message
       chatHistoryArray.push({
         id: savedChat.id,
         userMessage: savedChat.userMessage,
-        assistantReply: savedChat.assistantReply
+        assistantReply: savedChat.assistantReply,
+        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat))
       });
   
       return res.status(201).json({
@@ -469,7 +488,7 @@ const chatController = {
         });
       }
 
-      if (error.name === 'UnifiedRetrievalAccessError') {
+      if (error instanceof require('../../services/itemContract').ItemError || error.name === 'UnifiedRetrievalAccessError') {
         return res.status(error.statusCode || 400).json({
           success: false,
           message: error.message
