@@ -15,6 +15,7 @@ router.post('/upload', upload.array('documents', 10), UserDocumentController.upl
 // Document management routes
 router.get('/', UserDocumentController.getUserDocuments);
 router.get('/stats', UserDocumentController.getDocumentStats);
+router.get('/survey-findings', require('../Controllers/surveyFindingController').getSurveyFindings);
 router.get('/:id', UserDocumentController.getDocumentById);
 router.get('/:id/preview', UserDocumentController.getDocumentPreview);
 if (process.env.HT_CONTROL_CENTRE_FOLLOWUPS_ENABLED === 'true') {
