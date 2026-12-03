@@ -777,7 +777,7 @@ const chatController = {
         });
       }
 
-      if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 255)) {
+      if (sessionId != null && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 255)) {
         return res.status(400).json({success: false, message: 'Invalid sessionId'});
       }
       const currentSessionId = sessionId || `anon_${require('node:crypto').randomUUID()}`;

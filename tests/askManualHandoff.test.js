@@ -52,7 +52,7 @@ test('guest and signed-in Ask offer the same navigation action without search or
     return result.data;
   };
   const body = {userMessage:'Find my washer manual', search_web:true, propertyId:42, applianceContext:{homeId:42,itemId:8}, confirmed:true};
-  const guest = await request(api.handleAnonymousChat,{body},200);
+  const guest = await request(api.handleAnonymousChat,{body:{...body,sessionId:null}},200);
   const auth = await request(api.handleChat,{user:{id:7},body},201);
   assert.deepEqual(auth.actions,[{actionId:'find_appliance_manual',homeId:42,itemId:8}]);
   assert.deepEqual(saved.at(-1).action,auth.actions[0]);
