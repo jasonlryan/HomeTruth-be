@@ -9,7 +9,7 @@ function harness() {
   const Item = { async findOne({ where }) { return rows.find(row => Object.entries(where).every(([k, v]) => row[k] === v)); } };
   const items = { async permission(user, home) { if (!allowed || user !== 2 || home !== 1) throw Object.assign(new Error('Denied'), { statusCode: 403 }); }, async find(user, home, itemId) { await this.permission(user, home); const row = await Item.findOne({ where: { id: itemId, property_id: home } }); if (!row) throw Object.assign(new Error('Missing'), { statusCode: 404 }); return row; }, async document(user, documentId) { if (documentId !== 5) throw new Error('Private document denied'); } };
   const Task = { async findOne({ where }) { return tasks.find(row => Object.entries(where).every(([k, v]) => row[k] === v)); }, async create(values) { const row = { id: tasks.length + 1, ...values, async update(v) { Object.assign(this, v); } }; tasks.push(row); return row; } };
-  const service = createVisits({ items, Item, Evidence: { async findOne({ where }) { return where.id === 4 && where.item_id === 1 ? { match_status: 'user_confirmed', user_document_id: 5 } : null; } }, Task, TaskEvent: { async create(v) { events.push(v); } }, db: { transaction(fn) { const next = queue.then(() => fn({ LOCK: { UPDATE: 'UPDATE' } })); queue = next.catch(() => {}); return next; } } });
+  const service = createVisits({ items, Item, Evidence: { async findOne({ where }) { return where.id === 4 && where.item_id === 1 ? { match_status: 'user_confirmed', user_document_id: 5 } : null; } }, Task, now: () => new Date("2030-01-01T12:00:00Z"), TaskEvent: { async create(v) { events.push(v); } }, db: { transaction(fn) { const next = queue.then(() => fn({ LOCK: { UPDATE: 'UPDATE' } })); queue = next.catch(() => {}); return next; } } });
   return { rows, tasks, events, deny() { allowed = false; }, append: (event, itemId = 1, version = rows[itemId - 1]?.version, user = 2, home = 1) => service.append(user, home, itemId, { version, event }) };
 }
 const visit = (extra = {}) => ({ eventId: randomUUID(), visitId: randomUUID(), status: 'completed', type: 'service', date: '2026-01-01', description: 'Boiler serviced', provider: 'Alder', sourceKind: 'owner_declaration', source: 'Owner confirms completed service and next due date', outcome: 'Serviced successfully', nextDate: '2027-01-01', nextDateSource: 'Explicit owner entry after service', ...extra });
@@ -58,3 +58,14 @@ test('concurrent same version has one winner; shared retry key recovers winner',
 test('due-date basis is distinct from work source and confirmed booking cannot regress', async () => { const h = harness(); await assert.rejects(h.append(visit({ nextDateSource: '' })), /who supplied/); const booking = visit({ status: 'confirmed', scheduledDate: '2026-01-01', confirmation: 'Confirmed by provider', nextDate: '' }); await h.append(booking); await assert.rejects(h.append({ ...booking, previousEventId: booking.eventId, eventId: randomUUID(), status: 'proposed' }), /cannot become/); });
 
 test('unrelated repair preserves annual service reminder and does not block backfilled service', async () => { const h = harness(); await h.append(visit()); await h.append(visit({ type: 'repair', date: '2026-06-01', nextDate: '' })); assert.equal(h.tasks[0].status, 'open'); assert.equal(h.tasks[0].due_date, '2027-01-01'); const backfilled = visit({ date: '2026-03-01', nextDate: '2027-03-01' }); await h.append(backfilled); assert.equal(h.tasks[0].due_date, '2027-03-01'); assert.equal(h.tasks[0].metadata.eventId, backfilled.eventId); });
+
+
+test('future actual work cannot complete a visit or retire its current reminder', async () => {
+ const h = harness(); await h.append(visit());
+ const count = h.rows[0].record.history.length;
+ await assert.rejects(h.append(visit({ date: '2030-01-02', nextDate: '' })), /future actual date/);
+ assert.equal(h.rows[0].record.history.length, count);
+ assert.equal(h.tasks[0].status, 'open');
+ await h.append(visit({ date: '2030-01-01', nextDate: '' }));
+ assert.equal(h.tasks[0].status, 'completed');
+});

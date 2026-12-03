@@ -9,6 +9,7 @@ const service = require('../services/homeItemService')({
   Item,
   Evidence,
   Task: models.PropertyTask,
+  TaskEvent: models.PropertyTaskStatusEvent,
   Person: models.PropertyPerson,
   Document: models.UserDocument,
   PropertyDocument: models.PropertyDocument,

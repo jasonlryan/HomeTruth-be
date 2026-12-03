@@ -7,7 +7,7 @@ const currentVisits = history => {
   history.filter(event => event.visitId).forEach(event => visits.set(event.visitId, event));
   return [...visits.values()];
 };
-module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEvent, db }) {
+module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEvent, db, now = () => new Date() }) {
   return {
     async append(user, home, itemId, payload) {
       validate(Joi.object({ version: Joi.number().integer().positive().required(), event: eventSchema.required() }).required(), payload);
@@ -36,6 +36,7 @@ module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEv
         if (!event.source.trim()) throw new ItemError('Record the source or owner declaration.');
         if (event.status === 'confirmed' && (!event.scheduledDate || !event.confirmation?.trim())) throw new ItemError('A booking needs its scheduled date and confirmation.');
         if (event.status === 'completed' && (!event.date || !event.outcome?.trim() || event.sourceKind === 'quote')) throw new ItemError('Completion needs an actual date and outcome; a quote is not completed work.');
+        if (event.status === 'completed' && event.date > now().toISOString().slice(0, 10)) throw new ItemError('Completed work cannot have a future actual date. Record a proposed or confirmed visit instead.');
         if (event.nextDate && event.type !== 'service') throw new ItemError('Next-service reminders belong to service visits.');
         if (event.nextDate && !event.nextDateSource?.trim()) throw new ItemError('Record who supplied the next due date and its basis.');
         if (event.nextDate && (event.status !== 'completed' || event.nextDate <= event.date)) throw new ItemError('A next due date must follow completed work and be explicitly sourced.');

@@ -5,7 +5,7 @@ const { containsModel, domainsFor, officialURL, isOperatingManual } = require('.
 const { readable } = require('./itemSource');
 const { ItemError, record, validate, id, readLevels, writeLevels } = require('./itemContract');
 // Injectable dependencies keep permission/persistence tests independent of application startup.
-module.exports = function createHomeItemService({ Item, Evidence, Person, Document, PropertyDocument, Task, db, resolveManufacturerManual = resolveManual }) {
+module.exports = function createHomeItemService({ Item, Evidence, Person, Document, PropertyDocument, Task, TaskEvent, db, resolveManufacturerManual = resolveManual }) {
   const permission = async (user, home, write = false, options = {}) => {
     const relation = await Person.findOne({ where: { user_id: id(user), property_id: id(home), relationship_status: 'active' }, ...options });
     if (!relation) throw new ItemError('Home record not found', 404);
@@ -121,6 +121,23 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
         changes.record = link ? { ...payload.record, manufacturerManualLink: link } : payload.record;
       }
       if (payload.archived !== undefined) changes.archived = payload.archived;
+      if (payload.archived === true) {
+        return db.transaction(async transaction => {
+          await permission(user, home, true, { transaction, lock: transaction.LOCK.UPDATE });
+          const locked = await Item.findOne({ where: { id: id(itemId), property_id: id(home), archived: false }, transaction, lock: transaction.LOCK.UPDATE });
+          if (!locked || locked.version !== payload.version) throw new ItemError('This record changed. Reload before saving.', 409);
+          if (Task) {
+            const reminder = await Task.findOne({ where: { property_id: id(home), source_model: 'HomeItem', source_id: locked.id, generation_key: `item:${home}:${locked.id}:service_due`, status: 'open' }, transaction, lock: transaction.LOCK.UPDATE });
+            if (reminder) {
+              const timestamp = new Date();
+              await reminder.update({ status: 'not_relevant', not_relevant_at: timestamp, completed_at: null, dismissed_at: null, status_updated_by_user_id: id(user), status_updated_at: timestamp }, { transaction });
+              await TaskEvent.create({ property_task_id: reminder.id, property_id: id(home), user_id: id(user), from_status: 'open', to_status: 'not_relevant', reason: 'physical item archived', metadata: { itemId: locked.id, priorBasis: { dueDate: reminder.due_date, ...reminder.metadata } } }, { transaction });
+            }
+          }
+          await locked.update(changes, { transaction });
+          return { id: locked.id, archived: true };
+        });
+      }
       const [count] = await Item.update(changes, { where: { id: id(itemId), property_id: id(home), version: payload.version, archived: false } });
       if (!count) throw new ItemError('This record changed. Reload before saving.', 409);
       return payload.archived ? { id: id(itemId), archived: true } : this.get(user, home, itemId);
