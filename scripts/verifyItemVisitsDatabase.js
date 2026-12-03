@@ -74,6 +74,9 @@ async function main() {
       let result = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: 2, event: event() }) }); assert.equal(result.status, 401);
       result = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: jwt.sign({ id: 2 }, secret) }, body: JSON.stringify({ version: 2, event: event() }) }); assert.equal(result.status, 403);
       result = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: jwt.sign({ id: 1 }, secret) }, body: JSON.stringify({ version: 2, event: event({ date: '2027-01-01', nextDate: '2028-01-01' }) }) }); assert.equal(result.status, 200, await result.text());
+      await visits.append(1, 42, other.id, { version: 3, event: event({ type: 'repair', date: '2029-01-01', nextDate: '' }) });
+      const annualService = await Task.findOne({ where: { source_id: other.id } });
+      assert.equal(annualService.status, 'open'); assert.equal(annualService.due_date, '2028-01-01');
       console.log('Actual authenticated item-visits HTTP route PASS: missing token 401, read-only 403, authorized persisted write 200.');
       if (process.argv.includes('--serve')) {
         console.log('KAN-6 review API ready at 127.0.0.1:8363; synthetic session at /review-session. Ctrl-C cleans isolated schema.');
