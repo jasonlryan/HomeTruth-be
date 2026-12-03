@@ -89,3 +89,60 @@ test('known brand/model identity is context, while a different numbered variant 
  assert.equal(extract('How do I clean the detergent drawer of my Bosch WAN28201GB?',source).statements.length,1);
  assert.equal(extract('How do I clean the detergent drawer of my Bosch WAN99999GB?',source).statements.length,0);
 });
+
+const unavailableSource=()=>Object.assign(Error('Public source unavailable'),{code:'MANUAL_SOURCE_UNAVAILABLE'});
+test('stale registered public source advances to a verified official replacement without writes',async()=>{
+ const stale={...link,manualUrl:'https://media3.bsh-group.com/Documents/old.pdf'};
+ const downloads=[];let fallbackCalls=0;
+ const f=fixture({fetchPdf:async url=>{downloads.push(url);if(url===stale.manualUrl)throw unavailableSource();return {buffer:Buffer.from('%PDF-')};},fallback:async()=>{fallbackCalls++;throw Error('Unexpected specialist');}});
+ f.item.manufacturerManualLink=stale;const before=JSON.stringify(f.item);
+ const result=await f.service.resolve(7,8,{question});
+ assert.equal(result.status,'ready');assert.equal(result.source.manualUrl,link.manualUrl);
+ assert.ok(text.includes(result.answer.statements[0].quote));assert.equal(result.question,question);
+ assert.deepEqual(downloads,[stale.manualUrl,link.manualUrl]);assert.equal(fallbackCalls,0);assert.equal(JSON.stringify(f.item),before);
+});
+test('unreadable registered PDF can recover through the verified resolver',async()=>{
+ for(const unreadable of [()=>{throw Error('Malformed PDF');},()=>({text:'  '})]) {
+  let parses=0;const f=fixture({parse:async()=>++parses===1?unreadable():{text,sections:[{title:'Detergent drawer',text,page:32}]}});
+  f.item.manufacturerManualLink={...link,manualUrl:'https://media3.bsh-group.com/Documents/old.pdf'};
+  assert.equal((await f.service.resolve(7,8,{question})).status,'ready');assert.equal(parses,2);
+ }
+});
+test('exhausted public sources hand off once with original confirmation and never repeat the same URL',async()=>{
+ const confirmation={confirmed:true,requestKey:'11111111-1111-4111-8111-111111111111',itemVersion:1};
+ for(const searchConfirmation of [undefined,confirmation]) {
+  let downloads=0,offers=0;const f=fixture({fetchPdf:async()=>{downloads++;throw unavailableSource();},fallback:async args=>{offers++;assert.equal(args.question,question);assert.deepEqual(args.confirmation,searchConfirmation);return {status:'needs_search_confirmation',notice:'No readable manual was found.'};}});
+  f.item.manufacturerManualLink=link;
+  const result=await f.service.resolve(7,8,{question,...(searchConfirmation?{searchConfirmation}:{})});
+  assert.equal(result.status,'needs_search_confirmation');assert.equal(downloads,1);assert.equal(offers,1);
+ }
+});
+test('different-model, non-operating and bounded source failures never broaden into another search',async()=>{
+ for(const parse of [async()=>({text:text.replace('WAN...','WAN99999GB')}),async()=>({text:text.replace('Instruction Manual','Product data sheet')}),async()=>{throw Object.assign(Error('Bound exceeded'),{statusCode:422});}]) {
+  let next=0;const f=fixture({parse,resolve:async()=>{next++;return link;},fallback:async()=>{next++;}});f.item.manufacturerManualLink=link;
+  await assert.rejects(f.service.resolve(7,8,{question}),{statusCode:422});assert.equal(next,0);
+ }
+});
+test('denied public source failures remain hard failures',async()=>{
+ let next=0;const f=fixture({fetchPdf:async()=>{throw Object.assign(Error('Denied'),{statusCode:403});},resolve:async()=>{next++;return link;},fallback:async()=>{next++;}});f.item.manufacturerManualLink=link;
+ await assert.rejects(f.service.resolve(7,8,{question}),{statusCode:403});assert.equal(next,0);
+});
+test('item revision and permission are rechecked before recovering or offering specialist search',async()=>{
+ for(const changed of ['version','permission']) {
+  let next=0;const f=fixture({fetchPdf:async()=>{if(changed==='version')f.item.version++;else f.items.permission=async()=>{throw Object.assign(Error('Revoked'),{statusCode:403});};throw unavailableSource();},resolve:async()=>{next++;return link;},fallback:async()=>{next++;}});f.item.manufacturerManualLink=link;
+  await assert.rejects(f.service.resolve(7,8,{question}),{statusCode:changed==='version'?409:403});assert.equal(next,0);
+ }
+});
+test('private source integrity mismatch never starts public recovery',async()=>{
+ const f=fixture({parseSaved:async()=>{throw Object.assign(Error('Saved source changed'),{statusCode:409});}});
+ f.item.evidence=[{role:'manual',matchStatus:'user_confirmed',exactModel:true,hasText:true,status:'ready',documentId:4}];
+ await assert.rejects(f.service.resolve(7,8,{question}),{statusCode:409});assert.deepEqual(f.calls,[]);
+});
+test('confirmed recovery reads and verifies specialist PDF before answering and keeps saving optional',async()=>{
+ const exact=text.replace('WAN...','WAN28201GB');let downloads=0,offers=0;
+ const confirmation={confirmed:true,requestKey:'11111111-1111-4111-8111-111111111111',itemVersion:1};
+ const f=fixture({resolve:async()=>null,fetchPdf:async()=>{if(++downloads===1)throw unavailableSource();return {buffer:Buffer.from('%PDF-')};},parse:async()=>({text:exact,sections:[{title:'Detergent drawer',text:exact,page:32}]}),fallback:async args=>{offers++;assert.deepEqual(args.confirmation,confirmation);return {candidate:{url:link.manualUrl},runId:7,candidateIndex:2};}});
+ f.item.manufacturerManualLink={...link,manualUrl:'https://media3.bsh-group.com/Documents/old.pdf'};const before=JSON.stringify(f.item);
+ const result=await f.service.resolve(7,8,{question,searchConfirmation:confirmation});
+ assert.equal(result.status,'ready');assert.equal(result.source.match,'exact_model_in_text');assert.equal(result.source.manualUrl,link.manualUrl);assert.deepEqual(result.saveManual,{runId:7,candidateIndex:2});assert.equal(result.saveReference,null);assert.equal(JSON.stringify(f.item),before);assert.equal(offers,1);assert.equal(downloads,2);
+});
