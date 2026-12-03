@@ -613,8 +613,74 @@ async function probe() {
       report.partitions,
     );
 
+    const expectExcluded = async () => {
+      const result = await Evidence.report(
+        fixture.staff.analyst.id,
+        programme.id,
+        { month },
+      );
+      const partition = result.partitions.find(
+        (p) => p.campaign.id === fixture.campaigns.measured,
+      );
+      assert.equal(partition.state, "suppressed");
+      assert.equal(partition.eligibleParticipants, null);
+      assert.deepEqual(partition.metrics, []);
+    };
+    // AC1: absence of a required consent and non-current membership each exclude a person.
+    const savedConsent = consent.get({ plain: true });
+    await consent.destroy();
+    try {
+      await expectExcluded();
+    } finally {
+      await M.ConsentRecord.create(savedConsent);
+    }
+    const member = await M.CohortMember.findByPk(original.cohort_member_id);
+    const initialStatus = member.membership_status;
+    for (const membership_status of ["withdrawn", "removed"]) {
+      await member.update({ membership_status });
+      try {
+        await expectExcluded();
+      } finally {
+        await member.update({ membership_status: initialStatus });
+      }
+    }
+    const duplicateMember = await M.CohortMember.create({
+      partner_cohort_id: member.partner_cohort_id,
+      user_id: member.user_id,
+      membership_status: "active",
+      joined_at: member.joined_at,
+    });
+    try {
+      await expectExcluded();
+    } finally {
+      await duplicateMember.destroy();
+    }
+    assert.deepEqual(
+      (await Evidence.report(fixture.staff.analyst.id, programme.id, { month }))
+        .partitions,
+      report.partitions,
+    );
+    // AC3: a previously successful export must be denied after the assignment is revoked.
+    const exported = await Evidence.report(
+      fixture.staff.analyst.id,
+      programme.id,
+      { month },
+      true,
+    );
+    assert.deepEqual(exported.partitions, report.partitions);
+    const assignment = await M.PartnerProgrammeAccess.findOne({
+      where: {
+        partner_programme_id: programme.id,
+        user_id: fixture.staff.analyst.id,
+      },
+    });
+    await assignment.update({ status: "revoked", revoked_at: new Date() });
+    await assert.rejects(
+      Evidence.report(fixture.staff.analyst.id, programme.id, { month }, true),
+      (error) => error.statusCode === 403,
+    );
     console.log(
-      "Disposable MySQL probe passed: duplicate task events remain 5/10=50%; withdrawal suppresses nine eligible participants; persistent fixture untouched.",
+      "Disposable MySQL probe passed: distinct task events remain 5/10=50%; missing/withdrawn consent, withdrawn/removed membership and duplicate enrolment cannot inflate reports; export rechecked after revocation; persistent fixture untouched.",
     );
   } finally {
     process.env.PARTNER_EVIDENCE_APPROVED_PROGRAMME_IDS = "";

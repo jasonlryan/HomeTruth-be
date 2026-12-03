@@ -108,10 +108,52 @@ partitions, definitions and period with the screen; no participant/property/even
 rows or feedback content/ratings belong in it. Selecting one campaign clears stale
 results until reloaded and never adds a programme-total rollup. Check the same view
 at 390px width. Sign out and use the privacy-auditor account: definitions are visible,
-while load and export controls and their API capabilities are unavailable.
+while load and export controls and their API capabilities are unavailable. Finally,
+use the existing unrelated Maya account through the ordinary login form: the partner
+workspace shows "No partner programme access", and evidence, definitions and export
+requests for the synthetic programme return 403. Maya credentials remain in the
+private `local.env`; no unrelated-account reporting grant is added.
 
 Monthly metrics measure recorded engagement, not prevention, claims, underwriting,
 pricing, credit, valuation or financial outcomes. Population threshold 10 and cell /
 complement threshold 5 are disclosure controls, not programme success targets.
 Default-off approval, HT-319 governance and HT-320 environment rehearsal remain
 separate launch requirements. Previously downloaded evidence cannot be recalled.
+
+
+### Interpreting the maintenance-reminder decision (KAN-12 AC5)
+
+For October 2026, the synthetic measured campaign shows that five of ten currently
+eligible participants recorded at least one task interaction: **5 / 10 = 50%**.
+The engagement definition combines `task_completed`, `task_dismissed` and
+`task_not_relevant`; one participant counts once across repeated events. It does
+not establish that five homes completed maintenance or that the other five have
+maintenance overdue. The denominator is people with current eligible membership
+and three matching consent scopes, not a count of homes or tasks due that month.
+
+The stored event-to-member mapping is `pilot_events.cohort_member_id` →
+`cohort_members.id`, with matching `user_id`, `partner_id`, `partner_cohort_id`,
+`partner_programme_id` and `partner_campaign_id`. Events must also carry the
+aggregate-analytics consent context and occur within the selected completed UTC
+month. `partnerEvidenceService` selects only those counting fields, event names
+and activity dates; it deliberately excludes raw events and metadata from reports.
+
+Operational task changes are recorded in `property_task_status_events` and can
+emit a PilotEvent with `source_model=PropertyTask`, `source_id`, property context and
+metadata including task type and status transition. These are existing entities,
+not a new maintenance-reporting model. This fixture's aggregate events do not link
+to operational task records. The reporting contract has no approved maintenance
+subtype/due-date denominator or governed join from task lifecycle through a property
+to eligible programme membership; its minimal event query does not read those fields.
+
+Presenter conclusion: these figures support discussing observed engagement and
+whether to investigate a general reminder. They are insufficient to conclude that
+a cohort-wide maintenance reminder is warranted or to target individual households.
+Before making a maintenance-specific measure, agree the maintenance task definition,
+due/completed observation window, task → property → eligible member mapping,
+consent/purpose approval and coverage/suppression rules. No individual task, address
+or homeowner lookup is part of this partner walkthrough.
+
+The explicit disposable `probe` also checks absent consent, withdrawn/removed
+membership and ambiguous duplicate enrolment, then successfully exports before
+revoking its analyst assignment and verifying that a fresh export is denied.

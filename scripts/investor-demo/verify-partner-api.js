@@ -111,7 +111,13 @@ async function main() {
     "email",
   ])
     assert(!JSON.stringify(pack).includes(`"${field}"`), field);
+  assert.equal(
+    (await get(`?month=${fixture.month}&campaignId=2147483647`, analyst))
+      .status,
+    404,
+  );
   for (const query of [
+    `month=${new Date().toISOString().slice(0, 7)}`,
     "startDate=2026-10-01",
     "month=2026-13",
     `month=${fixture.month}&extra=1`,
