@@ -1,3 +1,4 @@
+const surveyHandoff = require('../../services/askSurveyHandoff');
 const manualHandoff = require('../../services/askManualHandoff');
 const { chatPagination } = require('../../utils/chatPagination');
 const { reviewDocumentAnswer } = require('../../services/documentEvidenceReview');
@@ -107,7 +108,7 @@ async function answerGuestQuestion(userMessage, currentSessionId) {
     order: [['createdAt', 'ASC']]
   });
 
-  const conversationHistory = previousMessages.flatMap((row) => [
+  const conversationHistory = previousMessages.filter(row => !surveyHandoff.isSurveyRequest(row.user_message) && row.action?.actionId !== surveyHandoff.actionId).flatMap((row) => [
     { role: 'user', content: row.user_message },
     { role: 'assistant', content: row.assistant_reply }
   ]);
@@ -173,7 +174,7 @@ const chatController = {
       }
   
       // Generate conversation ID for new conversations
-      const currentConversationId = conversation_id || `conv_${Date.now()}_${user_id}`;
+      let currentConversationId = conversation_id || `conv_${Date.now()}_${user_id}`;
   
       // Parallelize initial database queries for better performance
       const [userExists, messageCountResult, previousChatsResult] = await Promise.all([
@@ -201,8 +202,8 @@ const chatController = {
         });
       }
   
-      const messageCount = messageCountResult;
-      const previousChats = previousChatsResult;
+      let messageCount = messageCountResult;
+      let previousChats = previousChatsResult;
   
       // Check conversation message limit (5 follow-up questions = 6 total messages including initial)
       // if (conversation_id && messageCount >= 6) {
@@ -214,7 +215,7 @@ const chatController = {
       // }
   
       // Build conversation history for OpenAI
-      const conversationHistory = previousChats.flatMap(chat => [
+      const conversationHistory = previousChats.filter(chat => !surveyHandoff.isSurveyRequest(chat.userMessage) && chat.action?.actionId !== surveyHandoff.actionId).flatMap(chat => [
         { role: 'user', content: chat.userMessage },
         { role: 'assistant', content: chat.assistantReply }
       ]);
@@ -253,6 +254,47 @@ const chatController = {
         }
       }
   
+      if (surveyHandoff.isSurveyRequest(userMessage)) {
+        // Private survey prompts never reach generic AI, embeddings or web search.
+        let existingSurveyChat = null;
+        if (req.body.surveyContext?.chatHistoryId != null) {
+          existingSurveyChat = await ChatHistory.findOne({where:{id:req.body.surveyContext.chatHistoryId, user_id:parseInt(user_id)}});
+          if (!existingSurveyChat || existingSurveyChat.action?.actionId !== surveyHandoff.actionId || existingSurveyChat.userMessage !== userMessage) {
+            return res.status(404).json({success:false,message:'Survey conversation not found'});
+          }
+          currentConversationId = existingSurveyChat.conversation_id;
+          previousChats = await ChatHistory.findAll({where:{user_id:parseInt(user_id),conversation_id:currentConversationId},order:[['createdAt','ASC']]});
+          messageCount = previousChats.length;
+        }
+        const supportedSurveyOperation = surveyHandoff.isFindingsRequest(userMessage);
+        const result = !supportedSurveyOperation
+          ? {status:'unsupported', message:'I can check survey findings here. This request needs a different document operation.'}
+          : await require('../../services/surveyFindingService').answer(user_id, {
+          propertyId: selectedPropertyId || req.body.surveyContext?.propertyId,
+          documentId: req.body.surveyContext?.documentId
+        });
+        if (result.status === 'answered' && surveyHandoff.isTopicalRequest(userMessage)) {
+          result.message = 'These are the survey findings I can verify. I cannot yet isolate an answer to that specific part of your question.';
+        }
+        const surveyTurn = {user_id:parseInt(user_id), conversation_id:currentConversationId, userMessage,
+          assistantReply: !supportedSurveyOperation ? result.message : surveyHandoff.signedInReply,
+          action: !supportedSurveyOperation ? null : surveyHandoff.actionForRequest(result)};
+        const savedChat = existingSurveyChat
+          ? await existingSurveyChat.update(surveyTurn)
+          : await ChatHistory.create({...surveyTurn,is_saved});
+        const chatHistory = [...previousChats.filter(chat => chat.id !== savedChat.id), savedChat].map(chat => ({id:chat.id,
+          userMessage:chat.userMessage, assistantReply:chat.assistantReply,
+          ...surveyHandoff.offerForStoredReply(chat),
+          ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))}));
+        const totalSurveyMessages = messageCount + (existingSurveyChat ? 0 : 1);
+        return res.status(201).json({success:true, message:'Chat processed successfully', data:{
+          ...surveyHandoff.offerForStoredReply(savedChat), conversation_id:currentConversationId,
+          chatHistory, savedChat, is_saved, surveyResult:result,
+          remainingQuestions:Math.max(0, 6-totalSurveyMessages), conversationEnded:totalSurveyMessages>=6,
+          savedConversationsCount:savedConversationsCount+(is_saved&&!isConversationAlreadySaved?1:0),
+          maxSavedConversations:3}});
+      }
+
       // Parallelize unified retrieval, web search, and saved count fetch (if needed) for better performance
       const offerManual = assistanceIntent;
       const searchWeb = search_web === true && !offerManual;
@@ -422,7 +464,8 @@ const chatController = {
       const chatHistoryArray = previousChats.map(chat => ({
         id: chat.id,
         userMessage: chat.userMessage,
-        assistantReply: chat.assistantReply,
+        assistantReply: surveyHandoff.storedReply(chat),
+        ...surveyHandoff.offerForStoredReply(chat),
         ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
       }));
       // Add the newly saved message
@@ -430,6 +473,7 @@ const chatController = {
         id: savedChat.id,
         userMessage: savedChat.userMessage,
         assistantReply: savedChat.assistantReply,
+        ...surveyHandoff.offerForStoredReply(savedChat),
         ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat))
       });
   
@@ -437,7 +481,8 @@ const chatController = {
         success: true,
         message: 'Chat processed successfully',
         data: {
-          ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat)),
+          ...surveyHandoff.offerForStoredReply(savedChat),
+        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat)),
           conversation_id: currentConversationId,
           remainingQuestions: remainingQuestions,
           conversationEnded: isConversationEnded,
@@ -480,6 +525,10 @@ const chatController = {
     } catch (error) {
       console.error('Error processing chat message:', error);
       
+      if (error.name === 'SurveyFindingError') {
+        return res.status(error.statusCode || 400).json({success:false, message:error.message});
+      }
+
       if (error.name === 'SequelizeForeignKeyConstraintError') {
         return res.status(400).json({
           success: false,
@@ -653,7 +702,9 @@ const chatController = {
         }
         conversationGroups[convId].messages.push({
           ...(chat.toJSON ? chat.toJSON() : chat),
-          ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
+          assistantReply:surveyHandoff.storedReply(chat),
+          ...surveyHandoff.offerForStoredReply(chat),
+        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
         });
         conversationGroups[convId].messageCount++;
         conversationGroups[convId].isComplete = conversationGroups[convId].messageCount >= 6;
@@ -799,7 +850,9 @@ const chatController = {
         });
       }
 
-      const assistantReply = manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage)
+      const surveyIntent = surveyHandoff.isSurveyRequest(userMessage);
+      const surveyOffer = surveyIntent && surveyHandoff.isFindingsRequest(userMessage);
+      const assistantReply = surveyIntent ? (surveyOffer ? surveyHandoff.reply : 'This request needs a different document operation. I can check survey findings after you log in.') : manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage)
         ? manualHandoff.reply
         : await answerGuestQuestion(userMessage, currentSessionId);
 
@@ -811,7 +864,7 @@ const chatController = {
           const count = await GuestChatSession.count({where:{session_id:currentSessionId}, transaction});
           if (count >= 5) throw Object.assign(new Error('Please log in or register to continue chatting.'), {statusCode:400});
           await GuestChatSession.create({session_id:currentSessionId, user_message:userMessage, assistant_reply:assistantReply,
-            action: manualHandoffEnabled && manualHandoff.isManualRequest(userMessage) ? manualHandoff.actionForRequest(null, null) : null}, {transaction});
+            action: surveyOffer ? surveyHandoff.actionForRequest() : manualHandoffEnabled && manualHandoff.isManualRequest(userMessage) ? manualHandoff.actionForRequest(null, null) : null}, {transaction});
           return count + 1;
         });
 
@@ -822,6 +875,7 @@ const chatController = {
         message: 'Chat processed successfully',
         data: {
           ...(manualHandoffEnabled && manualHandoff.offerForStoredReply({userMessage, assistantReply})),
+          ...(surveyOffer ? {actions:[surveyHandoff.actionForRequest()]} : {}),
           reply: assistantReply,
           session_id: currentSessionId,
           messageCount: newMessageCount,
