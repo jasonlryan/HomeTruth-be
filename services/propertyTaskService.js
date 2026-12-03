@@ -1,3 +1,5 @@
+const sourceAccess = require("./propertyContextSourceAccess");
+const hasCurrentReadPermission = require("./propertyReadPermission");
 const { Op } = require("sequelize");
 const sequelize = require("../config/database");
 const {
@@ -94,7 +96,7 @@ const requirePropertyPermission = async (
   options = {}
 ) => {
   const relationship = await getActiveRelationship(userId, propertyId, options);
-  if (!relationship) {
+  if (!hasCurrentReadPermission(relationship)) {
     throw new PropertyTaskError("Property record not found", 404);
   }
 
@@ -529,7 +531,10 @@ class PropertyTaskService {
       transaction: options.transaction,
     });
 
-    return tasks.map(toTaskResponse);
+    const access = sourceAccess(userId, normalizedPropertyId, options);
+    await access.prepare(tasks, "task");
+    const decisions = await Promise.all(tasks.map(task => access.task(task)));
+    return tasks.filter((task, index) => decisions[index]).map(toTaskResponse);
   }
 
   static async createFollowUp(userId, propertyId, payload = {}) {
@@ -564,6 +569,9 @@ class PropertyTaskService {
             !(await survey.selectionMatchesSource(existing.source_id, selection, transaction))) {
           throw new PropertyTaskError("This request already saved a different follow-up", 409);
         }
+        const access = sourceAccess(userId, normalizedPropertyId, { transaction });
+        await access.prepare([existing], "task");
+        if (!await access.task(existing)) throw new PropertyTaskError("Property task not found", 404);
         return { task: toTaskResponse(existing), created: false };
       }
 
@@ -624,6 +632,9 @@ class PropertyTaskService {
         source_model: "EvidenceSource",
       },
     });
+    const access = sourceAccess(userId, normalizedPropertyId);
+    await access.prepare(task ? [task] : [], "task");
+    if (!task || !await access.task(task)) throw new PropertyTaskError("Saved passage unavailable.", 404);
     const source = task?.source_id && await EvidenceSource.findOne({
       where: { id: task.source_id, property_id: normalizedPropertyId },
     });
@@ -669,6 +680,8 @@ class PropertyTaskService {
       const generated = [];
       let createdCount = 0;
       let updatedCount = 0;
+      const createdIds = new Set();
+      const updatedIds = new Set();
 
       for (const proposal of proposals) {
         const payload = normalizeTaskProposal(proposal);
@@ -687,6 +700,7 @@ class PropertyTaskService {
               { transaction }
             );
             updatedCount += 1;
+            updatedIds.add(existing.id);
           }
           generated.push(existing);
           continue;
@@ -717,6 +731,7 @@ class PropertyTaskService {
         );
 
         createdCount += 1;
+        createdIds.add(task.id);
         generated.push(task);
       }
 
@@ -726,6 +741,13 @@ class PropertyTaskService {
         { status: "open" },
         { transaction }
       );
+
+      const access = sourceAccess(userId, normalizedPropertyId, { transaction });
+      await access.prepare(generated, "task");
+      const decisions = await Promise.all(generated.map(task => access.task(task)));
+      const visibleGenerated = generated.filter((task, index) => decisions[index]);
+      createdCount = visibleGenerated.filter(task => createdIds.has(task.id)).length;
+      updatedCount = visibleGenerated.filter(task => updatedIds.has(task.id)).length;
 
       await recordPilotEventSilently(
         {
@@ -737,7 +759,7 @@ class PropertyTaskService {
           metadata: {
             createdCount,
             updatedCount,
-            proposalCount: proposals.length,
+            proposalCount: visibleGenerated.length,
             openTaskCount: openTasks.length,
           },
         },
@@ -747,7 +769,7 @@ class PropertyTaskService {
       return {
         createdCount,
         updatedCount,
-        proposalCount: proposals.length,
+        proposalCount: visibleGenerated.length,
         tasks: openTasks,
       };
     });
@@ -774,7 +796,9 @@ class PropertyTaskService {
         transaction,
       });
 
-      if (!task) {
+      const access = sourceAccess(userId, normalizedPropertyId, { transaction });
+      await access.prepare(task ? [task] : [], "task");
+      if (!task || !await access.task(task)) {
         throw new PropertyTaskError("Property task not found", 404);
       }
 
@@ -861,6 +885,11 @@ class PropertyTaskService {
       options
     );
 
+    const task = await PropertyTask.findOne({ where: { id: normalizedTaskId, property_id: normalizedPropertyId }, transaction: options.transaction });
+    const access = sourceAccess(userId, normalizedPropertyId, options);
+    await access.prepare(task ? [task] : [], "task");
+    if (!task || !await access.task(task)) throw new PropertyTaskError("Property task not found", 404);
+
     const events = await PropertyTaskStatusEvent.findAll({
       where: {
         property_id: normalizedPropertyId,
@@ -870,7 +899,10 @@ class PropertyTaskService {
       transaction: options.transaction,
     });
 
-    return events.map((event) => ({
+    return events.filter(event => task.source_model !== "HomeItem" ||
+      ((!event.metadata?.eventId || access.itemBasis(task, event.metadata)) &&
+       (!event.metadata?.completedByEventId || access.itemBasis(task, { eventId: event.metadata.completedByEventId, visitId: event.metadata.visitId })) &&
+       (!event.metadata?.priorBasis || access.itemBasis(task, event.metadata.priorBasis)))).map((event) => ({
       id: event.id,
       propertyTaskId: event.property_task_id,
       propertyId: event.property_id,

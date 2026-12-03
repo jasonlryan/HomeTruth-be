@@ -7,7 +7,7 @@ const vm = require('node:vm');
 function load(file, dependencies) {
   const module = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${fs.readFileSync(path.join(__dirname, '..', file), 'utf8')}\n})`, { console })(
-    name => dependencies[name] || require(name), module, module.exports);
+    name => dependencies[name] || (name === "./propertyReadPermission" ? require("../services/propertyReadPermission") : require(name)), module, module.exports);
   return module.exports;
 }
 

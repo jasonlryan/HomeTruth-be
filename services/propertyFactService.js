@@ -1,3 +1,5 @@
+const sourceAccess = require("./propertyContextSourceAccess");
+const hasCurrentReadPermission = require("./propertyReadPermission");
 const sequelize = require("../config/database");
 const {
   EvidenceSource,
@@ -96,7 +98,7 @@ const requirePropertyPermission = async (
   options = {}
 ) => {
   const relationship = await getActiveRelationship(userId, propertyId, options);
-  if (!relationship) {
+  if (!hasCurrentReadPermission(relationship)) {
     throw new PropertyFactError("Property record not found", 404);
   }
 
@@ -333,6 +335,9 @@ const recordPilotEventSilently = async (payload, options = {}) => {
 
 class PropertyFactService {
   static async listCurrentFactsForProperty(propertyId, options = {}) {
+    const userId = options.userId;
+    if (!userId) throw new PropertyFactError("Property record not found", 404);
+    await requirePropertyPermission(userId, toIntegerId(propertyId, "propertyId"), READ_PERMISSION_LEVELS, options);
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     const facts = await PropertyFact.findAll({
       where: {
@@ -346,7 +351,10 @@ class PropertyFactService {
       ],
       transaction: options.transaction,
     });
-    const mappedFacts = await mapFactsWithEvidence(facts, options);
+    const access = sourceAccess(userId, normalizedPropertyId, options);
+    await access.prepare(facts, "fact");
+    const decisions = await Promise.all(facts.map(fact => access.fact(fact)));
+    const mappedFacts = await mapFactsWithEvidence(facts.filter((fact, index) => decisions[index]), options);
 
     return {
       facts: mappedFacts,
@@ -355,14 +363,7 @@ class PropertyFactService {
   }
 
   static async listPropertyFacts(userId, propertyId, options = {}) {
-    const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
-    await requirePropertyPermission(
-      userId,
-      normalizedPropertyId,
-      READ_PERMISSION_LEVELS,
-      options
-    );
-    return this.listCurrentFactsForProperty(normalizedPropertyId, options);
+    return this.listCurrentFactsForProperty(propertyId, { ...options, userId });
   }
 
   static async createEvidenceSource(userId, propertyId, payload = {}, options = {}) {
@@ -409,6 +410,7 @@ class PropertyFactService {
       const userDocument = await UserDocument.findOne({
         where: {
           id: userDocumentId,
+          user_id: userId,
           is_active: true,
         },
         transaction: options.transaction,
@@ -475,7 +477,9 @@ class PropertyFactService {
           transaction,
         });
 
-        if (!evidenceSource) {
+        const access = sourceAccess(userId, normalizedPropertyId, { transaction });
+        await access.prepare(evidenceSource ? [evidenceSource] : [], "evidence");
+        if (!evidenceSource || !await access.evidence(normalizedEvidenceSourceId)) {
           throw new PropertyFactError("Evidence source not found", 404);
         }
         evidenceSourceId = normalizedEvidenceSourceId;

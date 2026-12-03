@@ -9,7 +9,7 @@ function load(relative, dependencies) {
   const filename = path.join(__dirname, '..', relative);
   const module = { exports: {} };
   vm.runInNewContext('(function(require,module,exports,__dirname){' + fs.readFileSync(filename, 'utf8') + '\n})', { console: { log() {}, error() {} } }, { filename })(
-    name => name in dependencies ? dependencies[name] : require(name), module, module.exports, path.dirname(filename));
+    name => name in dependencies ? dependencies[name] : name === "./propertyReadPermission" ? require("../services/propertyReadPermission") : require(name), module, module.exports, path.dirname(filename));
   return module.exports;
 }
 function fixture(options = {}) {
@@ -39,7 +39,7 @@ function fixture(options = {}) {
     '../models': { UserDocument: Document,
       PropertyPerson: { findOne: async ({ where }) => {
         assert.equal(where.user_id, 7); assert.equal(where.property_id, 10);
-        return permission ? { permission_level: permission } : null;
+        return permission ? { relationship_status: 'active', permission_level: permission } : null;
       } },
       PropertyDocument: { findOne: async () => null, create: async (values, { transaction }) => {
         if (options.linkFails) throw Error('link unavailable');
@@ -220,7 +220,7 @@ test('candidate link recheck uses shared read permission and fetches only reques
   let permission = 'read'; let calls = 0;
   const service = load('services/propertyDocumentService.js', {
     '../models': { UserDocument: {},
-      PropertyPerson: { findOne: async () => permission ? { permission_level: permission } : null },
+      PropertyPerson: { findOne: async () => permission ? { relationship_status: 'active', permission_level: permission } : null },
       PropertyDocument: { findAll: async ({ where, attributes }) => {
         calls++; assert.equal(where.property_id, 10); assert.equal(where.user_document_id[0], 22);
         assert.equal(where.is_active, true); assert.equal(attributes.length, 1); assert.equal(attributes[0], 'user_document_id');

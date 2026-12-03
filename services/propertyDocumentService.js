@@ -1,3 +1,4 @@
+const hasCurrentReadPermission = require("./propertyReadPermission");
 const {
   PropertyDocument,
   PropertyPerson,
@@ -117,7 +118,7 @@ const requirePropertyPermission = async (
   options = {}
 ) => {
   const relationship = await getActiveRelationship(userId, propertyId, options);
-  if (!relationship) {
+  if (!hasCurrentReadPermission(relationship)) {
     throw new PropertyDocumentError("Property record not found", 404);
   }
 
@@ -146,6 +147,8 @@ class PropertyDocumentService {
 
   static async listLinkedDocumentsForProperty(propertyId, options = {}) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
+    if (!options.userId) throw new PropertyDocumentError("Property record not found", 404);
+    await requirePropertyPermission(options.userId, normalizedPropertyId, READ_PERMISSION_LEVELS, options);
     const links = await PropertyDocument.findAll({
       where: {
         property_id: normalizedPropertyId,
@@ -160,6 +163,7 @@ class PropertyDocumentService {
     const documents = await UserDocument.findAll({
       where: {
         id: links.map((link) => link.user_document_id),
+        user_id: options.userId,
         is_active: true,
       },
       transaction: options.transaction,
@@ -176,14 +180,7 @@ class PropertyDocumentService {
   }
 
   static async listPropertyDocuments(userId, propertyId, options = {}) {
-    const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
-    await requirePropertyPermission(
-      userId,
-      normalizedPropertyId,
-      READ_PERMISSION_LEVELS,
-      options
-    );
-    return this.listLinkedDocumentsForProperty(normalizedPropertyId, options);
+    return this.listLinkedDocumentsForProperty(propertyId, { ...options, userId });
   }
 
   // Recheck read permission while selecting only candidate links for vector retrieval.
