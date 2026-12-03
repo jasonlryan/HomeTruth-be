@@ -116,7 +116,8 @@ class UserDocumentVectorService {
      * Store document chunks in vector database
      * @param {string} textContent - Document text content
      * @param {Object} metadata - Document metadata
-     * @returns {Array} Array of vector IDs
+     * @param {Object} options Set includeCoverage to return IDs plus complete coverage.
+     * @returns {Array|Object} Acknowledged vector IDs, or {vectorIds, complete}.
      */
     static async storeDocumentChunks(textContent, metadata, options = {}) {
         try {
@@ -363,7 +364,29 @@ class UserDocumentVectorService {
                 }
             );
 
-            return this.formatSearchResults(searchResult);
+            // Vector payloads can outlive rollback, deletion or failed cleanup. SQL owns access.
+            const { UserDocument } = require('../models');
+            const candidates = this.formatSearchResults(searchResult);
+            const documents = await UserDocument.findAll({
+                where: {
+                    id: [...new Set(candidates.map(result => result.metadata.document_id))],
+                    user_id: this.normalizePositiveInteger(userId, 'userId'),
+                    is_active: true
+                }
+            });
+            let allowed = new Map(documents.map(document => [Number(document.id), document]));
+            const propertyId = filters.accessPropertyId || filters.propertyId || filters.property_id;
+            if (propertyId) {
+                const PropertyDocumentService = require('./propertyDocumentService');
+                const links = await PropertyDocumentService.listPropertyDocuments(userId, propertyId);
+                const linkedIds = new Set(links.map(link => Number(link.document?.id)));
+                allowed = new Map([...allowed].filter(([id]) => linkedIds.has(id)));
+            }
+            return candidates.filter(result => {
+                const document = allowed.get(Number(result.metadata.document_id));
+                // Only chunks recorded after indexing are usable; failed metadata writes stay hidden.
+                return document && Array.isArray(document.vector_ids) && document.vector_ids.includes(result.id);
+            });
 
         } catch (error) {
             console.error('Error searching user documents by embedding:', error);

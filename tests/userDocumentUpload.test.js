@@ -26,13 +26,14 @@ function fixture(options = {}) {
   const Document = {
     create: async (values, { transaction }) => {
       const row = { id: ++nextId, ...values, update: async (values, supplied) => {
-        assert.equal(supplied.transaction, transaction);
+        assert.equal(supplied?.transaction, undefined);
+        assert.equal(transaction.finished, 'commit');
         if (options.updateFails) throw Error('update unavailable');
         Object.assign(row, values);
       } };
       transaction.rows.push(row); return row;
     },
-    findOne: async ({ where, transaction }) => transaction.rows.find(row => row.id === where.id && row.user_id === where.user_id && !options.foreignOwner)
+    findOne: async ({ where, transaction }) => (transaction ? transaction.rows : committed).find(row => row.id === where.id && row.user_id === where.user_id && !options.foreignOwner)
   };
   const link = load('services/propertyDocumentService.js', {
     '../models': { UserDocument: Document,
@@ -59,6 +60,7 @@ function fixture(options = {}) {
     } },
     '../services/userDocumentVectorService': {
       storeDocumentChunks: async (_, metadata) => {
+        assert.equal(transactions.every(tx => tx.finished === 'commit'), true);
         vectors.add(metadata.document_id);
         if (options.vectorFails) throw Error('vector unavailable');
         return { vectorIds: ['chunk'], complete: true };
@@ -102,13 +104,12 @@ test('permission revocation, owner mismatch and link failure leave no record or 
     assert.equal(f.vectors.size, 0); assert.equal(f.files.has('good.pdf'), false);
   }
 });
-test('SQL update failure rolls back links/documents and compensates vectors', async () => {
-  for (const options of [{ updateFails: true }]) {
-    const f = fixture(options); const res = await f.upload();
-    assert.equal(res.statusCode, 422); assert.equal(f.committed.length, 0);
-    assert.equal(f.transactions[0].links.length, 0); assert.equal(f.vectors.size, 0);
-    assert.equal(f.files.has('good.pdf'), false);
-  }
+test('index metadata failure keeps the committed file and link while compensating vectors', async () => {
+  const f = fixture({ updateFails: true }); const res = await f.upload();
+  assert.equal(res.statusCode, 200); assert.equal(f.committed.length, 1);
+  assert.equal(f.transactions[0].links.length, 1); assert.equal(f.vectors.size, 0);
+  assert.equal(f.files.has('good.pdf'), true);
+  assert.equal(res.body.data.documents[0].search_index_available, false);
 });
 test('mixed batch reports failure while preserving the successful record and file', async () => {
   const f = fixture(); const res = await f.upload(10, ['bad.pdf', 'good.pdf']);
@@ -149,7 +150,7 @@ test('vector chunk counts include only acknowledged writes, including partial pr
 test('lost commit acknowledgement preserves artifacts and reports an uncertain outcome', async () => {
   const f = fixture({ commitAckFails: true }); const res = await f.upload();
   assert.equal(res.body.success, false); assert.equal(f.committed.length, 1);
-  assert.equal(f.files.has('good.pdf'), true); assert.equal(f.vectors.size, 1);
+  assert.equal(f.files.has('good.pdf'), true); assert.equal(f.vectors.size, 0);
   assert.match(res.body.data.results[0].error, /Refresh your documents/);
 });
 test('file cleanup failure cannot delete earlier successful batch entries', async () => {
@@ -157,4 +158,59 @@ test('file cleanup failure cannot delete earlier successful batch entries', asyn
   assert.equal(res.statusCode, 200); assert.equal(res.body.data.documents.length, 1);
   assert.equal(f.committed.length, 1); assert.equal(f.files.has('good.pdf'), true);
   assert.equal(res.body.data.results.length, 2);
+});
+
+test('search excludes inactive, foreign, orphaned and unrecorded vector chunks; SQL failure closes access', async () => {
+  let sqlFailure = false;
+  const payload = id => ({ document_id: id, user_id: 7, text: 'evidence' });
+  const service = load('services/userDocumentVectorService.js', {
+    uuid: {}, './openaiEmbeddingService': {}, '../utils/textSplitter': {},
+    '../config/env': { qdrant: { userDocumentsCollection: 'test' } },
+    '../config/qdrant': { qdrantClient: { search: async () => [1, 2, 3, 4, 5].map(id => ({ id: `chunk-${id}`, payload: payload(id) })) } },
+    '../models': { UserDocument: { findAll: async ({ where }) => {
+      assert.equal(where.user_id, 7); assert.equal(where.is_active, true);
+      if (sqlFailure) throw Error('SQL unavailable');
+      // Rows 2/3/4 represent deleted, foreign-owned and absent documents respectively.
+      return [{ id: 1, vector_ids: ['chunk-1'] }, { id: 5, vector_ids: [] }];
+    } } }
+  });
+  const results = await service.searchUserDocumentsByEmbedding([1], 7);
+  assert.equal(results.length, 1); assert.equal(results[0].id, 'chunk-1');
+  sqlFailure = true;
+  assert.equal((await service.searchUserDocumentsByEmbedding([1], 7)).length, 0);
+});
+test('SQL property recheck supports later-linked global uploads and fails closed after revocation', async () => {
+  let revoked = false;
+  const service = load('services/userDocumentVectorService.js', {
+    uuid: {}, './openaiEmbeddingService': {}, '../utils/textSplitter': {},
+    '../config/env': { qdrant: { userDocumentsCollection: 'test' } },
+    '../config/qdrant': { qdrantClient: { search: async (_, query) => {
+      assert.equal(query.filter.must.some(clause => clause.key === 'property_id'), false);
+      return [{ id: 'chunk', payload: { document_id: 1, user_id: 7, text: 'evidence' } }];
+    } } },
+    '../models': { UserDocument: { findAll: async () => [{ id: 1, vector_ids: ['chunk'] }] } },
+    './propertyDocumentService': { listPropertyDocuments: async (userId, propertyId) => {
+      assert.equal(userId, 7); assert.equal(propertyId, 10);
+      if (revoked) throw Error('Property access revoked');
+      return [{ document: { id: 1 } }];
+    } }
+  });
+  const filters = { documentIds: [1], accessPropertyId: 10 };
+  assert.equal((await service.searchUserDocumentsByEmbedding([1], 7, filters)).length, 1);
+  revoked = true;
+  assert.equal((await service.searchUserDocumentsByEmbedding([1], 7, filters)).length, 0);
+});
+test('unified property retrieval passes live SQL scope without demanding a property vector tag', async () => {
+  let received;
+  const service = load('services/unifiedRetrievalService.js', {
+    sequelize: { Op: {} }, '../models': {}, './vectorStore': {},
+    './openaiEmbeddingService': { generateEmbedding: async () => [1] },
+    './userDocumentVectorService': { searchUserDocumentsByEmbedding: async (_, userId, filters) => {
+      assert.equal(userId, 7); received = filters; return [];
+    } }
+  });
+  service.buildPropertyContext = async () => ({ linkedUserDocumentIds: [1], hasContext: false });
+  await service.assembleAssistantContext({ query: 'survey', userId: 7, propertyId: 10, includeGeneralKnowledge: false });
+  assert.equal(received.accessPropertyId, 10); assert.equal(received.documentIds[0], 1);
+  assert.equal(received.propertyId, undefined);
 });

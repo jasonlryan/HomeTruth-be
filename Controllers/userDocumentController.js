@@ -95,8 +95,8 @@ class UserDocumentController {
             for (const file of req.files) {
                 let transaction;
                 let userDocument;
-                let vectorWriteStarted = false;
                 let commitStarted = false;
+                let storageCommitted = false;
                 try {
                     // Process file to extract text
                     const textContent = await DocumentProcessor.processFile(file.path, file.originalname);
@@ -124,7 +124,9 @@ class UserDocumentController {
                         file_size: file.size,
                         text_content: textContent,
                         ai_analysis: analysis.ai_analysis,
-                        processed_at: new Date()
+                        processed_at: new Date(),
+                        chunks_count: 0,
+                        vector_ids: []
                     }, { transaction });
 
                     let propertyLink = null;
@@ -135,11 +137,27 @@ class UserDocumentController {
                         );
                     }
 
-                    // Store document chunks only after the requested link has passed.
-                    vectorWriteStarted = true;
+                    // Release the SQL connection before embedding or vector network calls.
+                    commitStarted = true;
+                    await transaction.commit();
+                    storageCommitted = true;
+
+                    // Search is optional: the owned file and requested link are already saved.
                     let vectorIds = [];
                     let indexComplete = false;
                     try {
+                        const assertCurrentAccess = async () => {
+                            const current = await UserDocument.findOne({
+                                where: { id: userDocument.id, user_id: req.user.id, is_active: true }
+                            });
+                            if (!current) throw new Error('Document is no longer active');
+                            if (normalizedPropertyId) {
+                                await PropertyDocumentService.assertCanLinkToProperty(
+                                    req.user.id, normalizedPropertyId, propertyLinkPayload
+                                );
+                            }
+                        };
+                        await assertCurrentAccess();
                         const indexed = await UserDocumentVectorService.storeDocumentChunks(
                             textContent,
                             {
@@ -160,20 +178,19 @@ class UserDocumentController {
                         );
                         vectorIds = indexed.vectorIds;
                         indexComplete = indexed.complete;
+                        await assertCurrentAccess();
+                        await userDocument.update({
+                            chunks_count: vectorIds.length,
+                            vector_ids: vectorIds
+                        });
                     } catch (indexError) {
                         // The saved file is still useful when search indexing is unavailable.
                         console.error('Document indexing unavailable:', indexError);
                         try { await UserDocumentVectorService.deleteDocumentChunks(userDocument.id, req.user.id); }
                         catch (cleanupError) { console.error('Document vector cleanup failed:', cleanupError); }
+                        vectorIds = [];
+                        indexComplete = false;
                     }
-
-                    // Vector storage is external to SQL; compensate it on failure below.
-                    await userDocument.update({
-                        chunks_count: vectorIds.length,
-                        vector_ids: vectorIds
-                    }, { transaction });
-                    commitStarted = true;
-                    await transaction.commit();
 
                     documents.push({
                         id: userDocument.id,
@@ -186,7 +203,7 @@ class UserDocumentController {
                         expiry_date: userDocument.expiry_date,
                         file_type: userDocument.file_type,
                         file_size: userDocument.file_size,
-                        chunks_count: userDocument.chunks_count,
+                        chunks_count: vectorIds.length,
                         search_index_available: vectorIds.length > 0,
                         search_index_complete: indexComplete,
                         processed_at: userDocument.processed_at,
@@ -210,10 +227,6 @@ class UserDocumentController {
                         try { await transaction.rollback(); }
                         catch (rollbackError) { console.error('Document rollback failed:', rollbackError); }
                     }
-                    if (!commitStarted && vectorWriteStarted && userDocument) {
-                        try { await UserDocumentVectorService.deleteDocumentChunks(userDocument.id, req.user.id); }
-                        catch (cleanupError) { console.error('Document vector cleanup failed:', cleanupError); }
-                    }
                     // Clean up only this failed file; successful batch entries remain usable.
                     if (!commitStarted) {
                         try { if (fs.existsSync(file.path)) fs.unlinkSync(file.path); }
@@ -223,7 +236,7 @@ class UserDocumentController {
                     results.push({
                         filename: file.originalname,
                         status: 'error',
-                        error: commitStarted
+                        error: commitStarted && !storageCommitted
                             ? 'Upload outcome could not be confirmed. Refresh your documents before retrying.'
                             : fileError.message
                     });
