@@ -8,6 +8,15 @@ if (process.env.HT_CONTROL_CENTRE_FOLLOWUPS_ENABLED === "true") {
   router.post("/tasks", PropertyTaskController.createFollowUp);
   router.get("/tasks/:taskId/passage", PropertyTaskController.getFollowUpPassage);
 }
+// Explicitly isolated simulator: there is no external contractor transport.
+if (process.env.HT_QUOTE_SIMULATOR_ENABLED === 'true') {
+  const quote = require('../Controllers/quoteRequestController');
+  router.get('/tasks/:taskId/quote-request', quote('read'));
+  router.put('/tasks/:taskId/quote-request', quote('save'));
+  for (const action of ['approve', 'dispatch', 'reply']) {
+    router.post(`/tasks/:taskId/quote-request/${action}`, quote(action));
+  }
+}
 router.post("/tasks/generate", PropertyTaskController.generatePropertyTasks);
 router.patch("/tasks/:taskId", PropertyTaskController.updatePropertyTask);
 router.get(

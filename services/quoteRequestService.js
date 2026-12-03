@@ -1,0 +1,99 @@
+const db = require('../config/database');
+const { PropertyPerson, PropertyTask, EvidenceSource, PropertyDocument } = require('../models');
+const { QuoteRequest, QuoteDispatch, ContractorQuotation } = require('../models/quoteRequest');
+const survey = require('./surveyPassageService');
+class QuoteError extends Error {
+  constructor(message, statusCode = 400) { super(message); this.statusCode = statusCode; }
+}
+const id = value => {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < 1) throw new QuoteError('Invalid record identifier.');
+  return n;
+};
+function fields(body) {
+  const recipientName = typeof body.recipientName === 'string' ? body.recipientName.trim() : '';
+  const recipientEmail = typeof body.recipientEmail === 'string' ? body.recipientEmail.trim().toLowerCase() : '';
+  const scope = typeof body.scope === 'string' ? body.scope.trim() : '';
+  if (!recipientName || recipientName.length > 180 || recipientEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.invalid$/.test(recipientEmail) || !scope || scope.length > 6000) {
+    throw new QuoteError('Enter a recipient, a synthetic .invalid email address and scope (up to 6,000 characters).');
+  }
+  return { recipient_name: recipientName, recipient_email: recipientEmail, scope };
+}
+async function authorize(userId, propertyId, transaction) {
+  const relationship = await PropertyPerson.findOne({ where: { property_id: propertyId, user_id: userId, relationship_status: 'active' }, transaction, lock: transaction.LOCK.UPDATE });
+  if (!relationship) throw new QuoteError('Home unavailable.', 404);
+  if (!['contribute', 'manage', 'admin'].includes(relationship.permission_level)) throw new QuoteError('Permission to contribute is required.', 403);
+}
+async function source(userId, propertyId, taskId, transaction) {
+  const task = await PropertyTask.findOne({ where: { id: taskId, property_id: propertyId, assigned_user_id: userId, source_type: 'manual', source_model: 'EvidenceSource' }, transaction, lock: transaction.LOCK.UPDATE });
+  const evidence = task && await EvidenceSource.findOne({ where: { id: task.source_id, property_id: propertyId }, transaction, lock: transaction.LOCK.UPDATE });
+  if (!evidence?.user_document_id || !evidence.locator) throw new QuoteError('The saved survey passage is unavailable.', 409);
+  const link = await PropertyDocument.findOne({ where: { id: evidence.property_document_id, property_id: propertyId, user_document_id: evidence.user_document_id, is_active: true }, transaction, lock: transaction.LOCK.UPDATE });
+  if (!link) throw new QuoteError('The survey link is unavailable.', 409);
+  const page = await survey.getPage(userId, evidence.user_document_id, evidence.page_number, { transaction });
+  if (!survey.selectionMatchesPage(page, evidence.locator)) throw new QuoteError('The survey passage changed. Review the source again.', 409);
+  const snapshot = { documentId: evidence.user_document_id, evidenceSourceId: evidence.id, pageNumber: evidence.page_number, ...evidence.locator, excerpt: page.text.slice(evidence.locator.start, evidence.locator.end) };
+  return { task, evidence, snapshot };
+}
+function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+const data = row => row.toJSON ? row.toJSON() : row;
+async function details(row, transaction) {
+  const dispatches = await QuoteDispatch.findAll({ where: { quote_request_id: row.id }, order: [['id', 'ASC']], transaction });
+  const quotation = await ContractorQuotation.findOne({ where: { quote_request_id: row.id }, transaction });
+  return { ...data(row), dispatches: dispatches.map(data), quotation: quotation ? data(quotation) : null, synthetic: true };
+}
+async function run(userId, propertyId, taskId, body, action) {
+  propertyId = id(propertyId); taskId = id(taskId);
+  return db.transaction(async transaction => {
+    await authorize(userId, propertyId, transaction);
+    let row = await QuoteRequest.findOne({ where: { property_id: propertyId, task_id: taskId, created_by_user_id: userId }, transaction, lock: transaction.LOCK.UPDATE });
+    if (action === 'read') {
+      // Keep the saved draft visible even if its evidence is no longer available.
+      const task = await PropertyTask.findOne({ where: { id: taskId, property_id: propertyId, assigned_user_id: userId }, transaction });
+      if (!task) throw new QuoteError('Follow-up unavailable.', 404);
+      let evidenceAvailable = true;
+      try { const current = await source(userId, propertyId, taskId, transaction); if (row && !same(current.snapshot, row.evidence_snapshot)) evidenceAvailable = false; }
+      catch (error) { if (!error.statusCode || error.statusCode >= 500) throw error; evidenceAvailable = false; }
+      return row ? { ...await details(row, transaction), evidenceAvailable } : { request: null, evidenceAvailable };
+    }
+    const current = await source(userId, propertyId, taskId, transaction);
+    if (action === 'save') {
+      const values = fields(body);
+      if (!row) row = await QuoteRequest.create({ ...values, property_id: propertyId, task_id: taskId, created_by_user_id: userId, evidence_source_id: current.evidence.id, evidence_snapshot: current.snapshot }, { transaction });
+      else {
+        if (row.status === 'sent' || row.status === 'ambiguous') throw new QuoteError('This request is locked after delivery. Review the recorded outcome.', 409);
+        if (Object.keys(values).some(key => values[key] !== row[key]) || !same(current.snapshot, row.evidence_snapshot)) {
+          if (body.revision !== row.revision) throw new QuoteError('This draft changed. Reload before editing.', 409);
+          await row.update({ ...values, evidence_snapshot: current.snapshot, evidence_source_id: current.evidence.id, revision: row.revision + 1, approved_revision: null, approved_at: null, approved_by_user_id: null, status: 'draft' }, { transaction });
+        }
+      }
+    } else {
+      if (!row) throw new QuoteError('Save a request first.', 409);
+      if (!same(current.snapshot, row.evidence_snapshot)) throw new QuoteError('The evidence revision changed. Save and review the draft again.', 409);
+      if (body.revision !== row.revision) throw new QuoteError('The request changed. Reload and review it again.', 409);
+      if (action === 'approve') {
+        if (['sent', 'ambiguous'].includes(row.status)) throw new QuoteError('Delivery has already been recorded.', 409);
+        await row.update({ approved_revision: row.revision, approved_by_user_id: userId, approved_at: new Date(), status: 'approved' }, { transaction });
+      } else if (action === 'dispatch') {
+        if (typeof body.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,64}$/.test(body.requestId) || !['sent', 'failed', 'ambiguous'].includes(body.outcome)) throw new QuoteError('Choose a simulated outcome and valid retry key.');
+        const prior = await QuoteDispatch.findOne({ where: { quote_request_id: row.id, request_key: body.requestId }, transaction });
+        if (prior) {
+          if (prior.revision !== row.revision || prior.outcome !== body.outcome) throw new QuoteError('Retry key already used for another delivery.', 409);
+          return details(row, transaction);
+        }
+        if (['sent', 'ambiguous'].includes(row.status)) throw new QuoteError('Delivery already recorded; an ambiguous outcome must be reviewed before any resend.', 409);
+        if (row.approved_revision !== row.revision || row.approved_by_user_id !== userId) throw new QuoteError('Approve this exact request before delivery.', 409);
+        await QuoteDispatch.create({ quote_request_id: row.id, request_key: body.requestId, revision: row.revision, outcome: body.outcome, payload: { recipientName: row.recipient_name, recipientEmail: row.recipient_email, scope: row.scope, evidence: row.evidence_snapshot, synthetic: true } }, { transaction });
+        await row.update({ status: body.outcome }, { transaction });
+      } else if (action === 'reply') {
+        if (row.status !== 'sent') throw new QuoteError('A delivered simulation is required for a synthetic reply.', 409);
+        const dispatch = await QuoteDispatch.findOne({ where: { quote_request_id: row.id, outcome: 'sent' }, transaction });
+        // The simulator is the sole reply producer. It cannot accept arbitrary external contractor claims.
+        const [reply] = await ContractorQuotation.findOrCreate({ where: { quote_request_id: row.id }, defaults: { dispatch_id: dispatch.id, recipient_name: row.recipient_name, recipient_email: row.recipient_email, amount: '360.00', currency: 'GBP', vat_statement: 'Synthetic quotation: VAT included in total.', valid_until: null, scope: row.scope, synthetic: true }, transaction });
+        if (!reply) throw new QuoteError('Reply could not be recorded.', 500);
+      }
+    }
+    return { ...await details(row, transaction), evidenceAvailable: true };
+  });
+}
+module.exports = { run, QuoteError, fields };
