@@ -3,7 +3,6 @@ const OpenAIEmbeddingService = require("./openaiEmbeddingService");
 const UserDocumentVectorService = require("./userDocumentVectorService");
 const VectorStore = require("./vectorStore");
 const {
-  EvidenceSource,
   Property,
   PropertyAddress,
   PropertyDocument,
@@ -12,6 +11,7 @@ const {
   PropertyTask,
   UserDocument,
 } = require("../models");
+const propertyContextSourceAccess = require("./propertyContextSourceAccess");
 
 const DEFAULT_LIMITS = {
   userDocuments: 6,
@@ -218,6 +218,7 @@ class UnifiedRetrievalService {
 
   static async buildPropertyContext(userId, propertyId, limits = DEFAULT_LIMITS) {
     const relationship = await this.requirePropertyMembership(userId, propertyId);
+    const access = propertyContextSourceAccess(userId, propertyId);
     const [property, currentAddress, linkedDocuments, facts, tasks] =
       await Promise.all([
         Property.findByPk(propertyId),
@@ -226,31 +227,32 @@ class UnifiedRetrievalService {
           order: [["updatedAt", "DESC"]],
         }),
         this.findLinkedUserDocuments(userId, propertyId),
-        PropertyFact.findAll({
-          where: { property_id: propertyId, is_current: true },
-          order: [
+        this.findReadablePropertyRecords(PropertyFact,
+          { property_id: propertyId, is_current: true },
+          [
             ["fact_namespace", "ASC"],
             ["fact_type", "ASC"],
             ["updatedAt", "DESC"],
+            ["id", "ASC"],
           ],
-          limit: limits.propertyFacts,
-        }),
-        PropertyTask.findAll({
-          where: { property_id: propertyId, status: "open" },
-          order: [
+          limits.propertyFacts, access.fact, records => access.prepare(records, 'fact')),
+        this.findReadablePropertyRecords(PropertyTask,
+          { property_id: propertyId, status: "open" },
+          [
             ["priority", "DESC"],
             ["due_date", "ASC"],
             ["updatedAt", "DESC"],
+            ["id", "ASC"],
           ],
-          limit: limits.propertyTasks,
-        }),
+          limits.propertyTasks, access.task, records => access.prepare(records, 'task')),
       ]);
 
     if (!property) {
       throw new UnifiedRetrievalAccessError("Property record not found", 404);
     }
 
-    const evidenceById = await this.findEvidenceSourcesForFacts(facts);
+    const evidenceById = new Map(await Promise.all(facts.filter(fact => fact.evidence_source_id)
+      .map(async fact => [fact.evidence_source_id, await access.evidence(fact.evidence_source_id)])));
     const lines = [];
     lines.push(
       `Property: ${property.property_type || "unknown"}; tenure: ${
@@ -334,16 +336,19 @@ class UnifiedRetrievalService {
     });
   }
 
-  static async findEvidenceSourcesForFacts(facts) {
-    const evidenceIds = [
-      ...new Set(facts.map((fact) => fact.evidence_source_id).filter(Boolean)),
-    ];
-    if (!evidenceIds.length) return new Map();
-
-    const sources = await EvidenceSource.findAll({
-      where: { id: { [Op.in]: evidenceIds } },
-    });
-    return new Map(sources.map((source) => [source.id, source]));
+  static async findReadablePropertyRecords(model, where, order, limit, canRead, prepare) {
+    const result = [];
+    const batchSize = Math.max(25, limit);
+    for (let offset = 0; result.length < limit; offset += batchSize) {
+      const records = await model.findAll({ where, order, limit: batchSize, offset });
+      await prepare(records);
+      const readable = await Promise.all(records.map(canRead));
+      records.forEach((record, index) => {
+        if (readable[index] && result.length < limit) result.push(record);
+      });
+      if (records.length < batchSize) break;
+    }
+    return result;
   }
 
   static formatAssistantContext({
