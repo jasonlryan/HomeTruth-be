@@ -67,7 +67,7 @@ const route = fn => async (req, res) => {
 };
 let assistance;
 router.post('/items/assistance', costly, route(async r => {
-  const {chatHistoryId,...payload}=r.body;
+  const {chatHistoryId,...payload}=r.body || {};
   let chat;
   if(chatHistoryId !== undefined) {
     const chatId=id(chatHistoryId);

@@ -27,6 +27,7 @@ test('guest and signed-in Ask offer the same navigation action without search or
   };
   const dependencies = {
     openai: class {}, sequelize: {Op:{}},
+    '../../models/homeItem': {findOne:async({where})=>where.property_id===42?{id:8,record:{category:'appliance'}}:null},
     '../../models/index': {User:{findByPk:async()=>({id:7})}, ChatHistory:history, GuestChatSession:history},
     '../../config/env': {ai:{OpenAIKey:'test'}}, '../../services/vectorStore': {},
     '../../services/webSearchService': {}, '../../services/pilotAnalyticsService': {recordEvent:async()=>{}},
@@ -47,10 +48,10 @@ test('guest and signed-in Ask offer the same navigation action without search or
     assert.equal(code,status,JSON.stringify(result));
     return result.data;
   };
-  const body = {userMessage:'Find my washer manual', search_web:true, propertyId:42, itemId:8, confirmed:true};
+  const body = {userMessage:'Find my washer manual', search_web:true, propertyId:42, applianceContext:{homeId:42,itemId:8}, confirmed:true};
   const guest = await request(api.handleAnonymousChat,{body},200);
   const auth = await request(api.handleChat,{user:{id:7},body},201);
-  assert.deepEqual(auth.actions,[{actionId:'find_appliance_manual',homeId:42}]);
+  assert.deepEqual(auth.actions,[{actionId:'find_appliance_manual',homeId:42,itemId:8}]);
   assert.deepEqual(saved.at(-1).action,auth.actions[0]);
   assert.equal(guest.actions[0].actionId,auth.actions[0].actionId);
   assert.equal(auth.webSearch.performed,false);
