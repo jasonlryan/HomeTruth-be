@@ -183,7 +183,7 @@ class UnifiedRetrievalService {
       scope: {
         userId: normalizedUserId,
         propertyId: normalizedPropertyId,
-        userDocumentScope: normalizedPropertyId
+        userDocumentScope: !includeUserDocuments ? "none" : normalizedPropertyId
           ? "selected_property_documents"
           : "all_current_user_documents",
         propertyLinkedUserDocumentIds: propertyContext?.linkedUserDocumentIds || null,

@@ -24,7 +24,7 @@ function fixture() {
   };
   const deps = {
     openai:class {constructor(){this.chat={completions:{create:async request=>{modelCalls.push(request);return {choices:[{message:{content:'Current authorised answer'}}]};}}};}},
-    sequelize:{Op:{}},'../../config/env':{ai:{OpenAIKey:'test'}},
+    sequelize:{Op:{},QueryTypes:{SELECT:'SELECT'}},'../../config/env':{ai:{OpenAIKey:'test'}},
     '../../models/index':{User:{findByPk:async()=>({id:7})},ChatHistory:history},
     '../../services/chatScope':{...scope,homeChoices:async()=>choices},
     '../../services/webSearchService':{searchWeb:async query=>{searchCalls.push(query);return {hasResults:false};}},
@@ -46,7 +46,7 @@ function fixture() {
     await sandbox.module.exports[method]({user:{id:user},body,query:body},{status(value){status=value;return this;},json(value){output=JSON.parse(JSON.stringify(value));return output;}});
     return {status,...output};
   };
-  return {rows,modelCalls,retrievalCalls,searchCalls,revoked,call,setChoices:value=>choices=value};
+  return {rows,history,modelCalls,retrievalCalls,searchCalls,revoked,call,setChoices:value=>choices=value};
 }
 
 test('two-home Ask resolves once, updates original request, persists scope and isolates reopen/switch/account',async()=>{
@@ -60,9 +60,11 @@ test('two-home Ask resolves once, updates original request, persists scope and i
   assert.equal(selected.data.conversation_id,first.data.conversation_id);
   assert.equal(selected.data.chatHistory.length,1);
   assert.equal(selected.data.remainingQuestions,5);
+  f.rows[0].is_saved=true;
   const retried=await f.call('handleChat',{userMessage:question,propertyId:20,homeContext:{chatHistoryId:1}});
   assert.equal(retried.status,201);assert.equal(f.rows.length,1);assert.equal(retried.data.chatHistory.length,1);
   assert.equal(retried.data.remainingQuestions,5);
+  assert.equal(f.rows[0].is_saved,true,'home selection retry preserves existing saved state');
   const mismatched=await f.call('handleChat',{userMessage:question,propertyId:20,conversation_id:'wrong',homeContext:{chatHistoryId:1}});
   assert.equal(mismatched.status,400);
   await f.call('handleChat',{userMessage:'What should I do next?',conversation_id:first.data.conversation_id,search_web:true});
@@ -77,6 +79,9 @@ test('two-home Ask resolves once, updates original request, persists scope and i
   f.revoked.add(10);const before=f.modelCalls.length;
   assert.equal((await f.call('handleChat',{userMessage:'Check again',conversation_id:first.data.conversation_id})).status,404);
   assert.equal(f.modelCalls.length,before);
+  const retrieved=f.retrievalCalls.length;
+  assert.equal((await f.call('handleChat',{userMessage:'Upload my survey',conversation_id:first.data.conversation_id})).status,404);
+  assert.equal(f.retrievalCalls.length,retrieved,'unsupported private operation cannot return revoked home history');
 });
 
 test('one eligible home auto-resolves; no home never retrieves all-home documents',async()=>{
@@ -122,6 +127,20 @@ test('mixed history preserves public rows and redacts revoked home rows and unve
 test('scope never guesses ownership of ambiguous historical unscoped content',()=>{
   const result=scope.resolve(20,[{property_id:10,userMessage:'First home'}, {userMessage:'Ambiguous legacy'}, {property_id:20,userMessage:'Second home'}]);
   assert.deepEqual(result.history.map(row=>row.userMessage),['Second home']);
+});
+
+test('list previews never disclose private or ambiguous legacy questions',async()=>{
+  const f=fixture();
+  f.rows.push({id:1,user_id:7,userMessage:'Public advice',evidence_scope:{kind:'public'}},
+    {id:2,user_id:7,userMessage:'Hidden survey defect',property_id:10},
+    {id:3,user_id:7,userMessage:'Ambiguous legacy source excerpt'});
+  f.history.sequelize={query:async sql=>sql.includes('totalCount')?[{totalCount:3}]:f.rows.map(row=>({conversation_id:`c${row.id}`,previewId:row.id,latestId:row.id,messageCount:1}))};
+  const list=await f.call('getConversationList',{});
+  assert.equal(list.status,200);
+  const text=JSON.stringify(list);
+  assert.equal(text.includes('Public advice'),true);
+  assert.equal(text.includes('Hidden survey defect'),false);
+  assert.equal(text.includes('Ambiguous legacy source excerpt'),false);
 });
 
 test('home choices exclude future, expired and revoked relationships',async()=>{

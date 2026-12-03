@@ -159,11 +159,12 @@ const chatController = {
       const {
         userMessage,
         conversation_id: requestedConversationId,
-        is_saved = false,
+        is_saved: requestedSaved = false,
         search_web = false,
         propertyId,
         property_id
       } = req.body;
+      let is_saved = requestedSaved;
       let selectedPropertyId = propertyId || property_id || null;
       const handoffScope=manualHandoff.scopeForRequest(userMessage,selectedPropertyId,req.body.applianceContext);
       const assistanceIntent=manualHandoffEnabled&&handoffScope.offered;
@@ -189,6 +190,7 @@ const chatController = {
           return res.status(400).json({success:false,message:'Home conversation does not match'});
         }
         conversation_id = homeContinuation.conversation_id;
+        if (req.body.is_saved === undefined) is_saved = homeContinuation.is_saved;
       }
       // Generate conversation ID for new conversations
       let currentConversationId = conversation_id || `conv_${Date.now()}_${user_id}`;
@@ -224,6 +226,8 @@ const chatController = {
       const scope = chatScope.resolve(selectedPropertyId || req.body.surveyContext?.propertyId, previousChats);
       selectedPropertyId = scope.propertyId;
       previousChats = scope.history;
+      // Even unsupported operations must not return a revoked home's history.
+      if (selectedPropertyId) await UnifiedRetrievalService.requirePropertyMembership(user_id, selectedPropertyId);
   
       // Check conversation message limit (5 follow-up questions = 6 total messages including initial)
       // if (conversation_id && messageCount >= 6) {
@@ -288,6 +292,7 @@ const chatController = {
             return res.status(400).json({success:false,message:'Survey conversation does not match'});
           }
           selectedPropertyId = propertyId || property_id || req.body.surveyContext?.propertyId || chatScope.propertyForRow(existingSurveyChat);
+          if (selectedPropertyId) await UnifiedRetrievalService.requirePropertyMembership(user_id, selectedPropertyId);
           currentConversationId = existingSurveyChat.conversation_id;
           previousChats = await ChatHistory.findAll({where:{user_id:parseInt(user_id),conversation_id:currentConversationId},order:[['createdAt','ASC']]});
           previousChats = chatScope.resolve(selectedPropertyId, previousChats).history;
@@ -322,7 +327,10 @@ const chatController = {
 
       if (!selectedPropertyId && !assistanceIntent && chatScope.isHomeQuestion(userMessage)) {
         const properties = await chatScope.homeChoices(user_id);
-        if (properties.length === 1) selectedPropertyId = properties[0].id;
+        if (properties.length === 1) {
+          selectedPropertyId = properties[0].id;
+          previousChats = chatScope.resolve(selectedPropertyId, previousChats).history;
+        }
         else {
           const assistantReply = properties.length ? 'Which home is this question about?' : 'Add a home so I can check its private records.';
           const turn = {user_id:parseInt(user_id),conversation_id:currentConversationId,userMessage,assistantReply,property_id:null,
@@ -355,7 +363,7 @@ const chatController = {
               propertyId: selectedPropertyId || null,
               userDocumentScope: selectedPropertyId
                 ? 'selected_property_documents'
-                : 'all_current_user_documents'
+                : 'none'
             },
             [err.message]
           );

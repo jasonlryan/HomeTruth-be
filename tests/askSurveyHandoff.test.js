@@ -20,7 +20,7 @@ test('survey Ask bypasses all generic retrieval for guest and authenticated call
     '../../models/guestChatClaim':{findByPk:async()=>null},
     '../../services/guestChatSessionLock':async (_db,_id,fn)=>fn({user_id:null},{}),
     '../../services/surveyFindingService':{answer:async (...args)=>{calls.push(args);return result;}},
-    '../../services/vectorStore':{searchSimilarChunks:async()=>[]},'../../services/webSearchService':{},'../../services/unifiedRetrievalService':{},'../../services/pilotAnalyticsService':{}};
+    '../../services/vectorStore':{searchSimilarChunks:async()=>[]},'../../services/webSearchService':{},'../../services/unifiedRetrievalService':{requirePropertyMembership:async()=>{}},'../../services/pilotAnalyticsService':{}};
   const base=path.resolve(__dirname,'../Controllers/AI');
   const sandbox={module:{exports:{}},console,process:{env:{}},require:name=>deps[name]??(name==='node:crypto'?require(name):require(path.resolve(base,name)))};
   vm.runInNewContext(fs.readFileSync(path.join(base,'ai_chat.js'),'utf8'),sandbox);

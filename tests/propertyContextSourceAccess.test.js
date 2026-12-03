@@ -50,6 +50,7 @@ function fixture() {
 test('normal Ask assembly includes authorised source-derived fact and action', async () => {
   const { context } = fixture();
   const result = await context();
+  assert.equal(result.scope.userDocumentScope,'none','disabled document retrieval is represented accurately');
   for (const text of ['Private roof value', 'Private roof action', 'Private evidence name', 'Private contractor detail']) assert.ok(result.contextText.includes(text));
 });
 
