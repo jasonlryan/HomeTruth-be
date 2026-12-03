@@ -30,7 +30,7 @@ module.exports = async function claimGuestChat({db, ChatHistory, GuestChatSessio
         ? surveyHandoff.actionForRequest() : offerForStoredReply({action: row.action?.actionId === 'find_appliance_manual' ? {actionId:'find_appliance_manual'} : row.action,
         userMessage: row.user_message, assistantReply: row.assistant_reply}).actions?.[0];
       await ChatHistory.create({user_id: userId, conversation_id: conversationId,
-        userMessage: row.user_message, assistantReply: row.assistant_reply,
+        userMessage: row.user_message, assistantReply: action?.actionId === surveyHandoff.actionId ? surveyHandoff.signedInReply : row.assistant_reply,
         is_saved: false, action: action || null, createdAt: row.createdAt}, {transaction});
     }
     await receipt.update({user_id: userId, conversation_id: conversationId}, {transaction});
