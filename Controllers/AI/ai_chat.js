@@ -844,64 +844,15 @@ const chatController = {
         });
       }
 
-      const guestRows = await GuestChatSession.findAll({
-        where: { session_id: guest_session_id },
-        order: [['createdAt', 'ASC']]
-      });
-
-      if (!guestRows.length) {
-        return res.status(404).json({
-          success: false,
-          message: 'Guest session not found or already claimed'
-        });
-      }
-
-      // Idempotent: if user already has this conversation_id, return it
-      const existing = await ChatHistory.findOne({
-        where: {
-          user_id: parseInt(user_id),
-          conversation_id: guest_session_id
-        }
-      });
-      if (existing) {
-        const messageCount = await ChatHistory.count({
-          where: {
-            user_id: parseInt(user_id),
-            conversation_id: guest_session_id
-          }
-        });
-        return res.status(200).json({
-          success: true,
-          data: {
-            conversation_id: guest_session_id,
-            messageCount
-          }
-        });
-      }
-
-      for (const row of guestRows) {
-        await ChatHistory.create({
-          user_id: parseInt(user_id),
-          conversation_id: guest_session_id,
-          userMessage: row.user_message,
-          assistantReply: row.assistant_reply,
-          is_saved: false
-        });
-      }
-
-      await GuestChatSession.destroy({
-        where: { session_id: guest_session_id }
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          conversation_id: guest_session_id,
-          messageCount: guestRows.length
-        }
-      });
+      const claim = require('../../services/guestChatClaim');
+      const result = await claim({
+        db: ChatHistory.sequelize, ChatHistory, GuestChatSession,
+        Claim: require('../../models/guestChatClaim')
+      }, {userId: Number(user_id), sessionId: guest_session_id});
+      return res.status(200).json({success: true, data: result});
 
     } catch (error) {
+      if (error.statusCode) return res.status(error.statusCode).json({success: false, message: error.message});
       console.error('Error claiming guest session:', error);
       return res.status(500).json({
         success: false,
