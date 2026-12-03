@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { getPartnerContentPack } = require("./partnerContentPacks");
 
 const CONSENT_SCOPE_RULES = [
   {
@@ -260,6 +261,10 @@ const buildAcquisitionPresentation = ({ partner, programme, campaign, cohort }) 
     campaignName: value(campaign, "name") || null,
     cohortName: value(cohort, "name"),
     productName: "HomeTruth",
+    contentPack: getPartnerContentPack({
+      partnerType: value(partner, "partner_type"),
+      entitlement: asObject(value(programme, "entitlement")),
+    }),
     consentContract,
   };
 };
