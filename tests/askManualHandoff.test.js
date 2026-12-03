@@ -26,7 +26,10 @@ test('guest and signed-in Ask offer the same navigation action without search or
     findAndCountAll: async () => ({ count: 1, rows: [saved.at(-1)] })
   };
   const dependencies = {
+    'node:crypto': require('node:crypto'),
     openai: class {}, sequelize: {Op:{}},
+    '../../models/guestChatClaim': {findByPk:async()=>null},
+    '../../services/guestChatSessionLock': async (_db,_id,operation)=>operation({user_id:null},{}),
     '../../models/homeItem': {findOne:async({where})=>where.property_id===42?{id:8,record:{category:'appliance'}}:null},
     '../../models/index': {User:{findByPk:async()=>({id:7})}, ChatHistory:history, GuestChatSession:history},
     '../../config/env': {ai:{OpenAIKey:'test'}}, '../../services/vectorStore': {},

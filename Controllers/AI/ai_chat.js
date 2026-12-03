@@ -777,7 +777,13 @@ const chatController = {
         });
       }
 
-      const currentSessionId = sessionId || `anon_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+      if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 255)) {
+        return res.status(400).json({success: false, message: 'Invalid sessionId'});
+      }
+      const currentSessionId = sessionId || `anon_${require('node:crypto').randomUUID()}`;
+      const Claim = require('../../models/guestChatClaim');
+      const prior = await Claim.findByPk(currentSessionId);
+      if (prior?.user_id != null) return res.status(409).json({success: false, sessionExpired: true, message: 'Guest session has already been claimed'});
 
       // Enforce 5 user messages per session from DB (source of truth)
       const existingCount = await GuestChatSession.count({
@@ -797,14 +803,18 @@ const chatController = {
         ? manualHandoff.reply
         : await answerGuestQuestion(userMessage, currentSessionId);
 
-      // Persist to GuestChatSession
-      await GuestChatSession.create({
-        session_id: currentSessionId,
-        user_message: userMessage,
-        assistant_reply: assistantReply
-      });
+      // Recheck admission at commit under the same lock as claim. A reply that
+      // completed while login claimed its session must never be reported saved.
+      const newMessageCount = await require('../../services/guestChatSessionLock')(
+        {db: GuestChatSession.sequelize, Claim}, currentSessionId, async (receipt, transaction) => {
+          if (receipt.user_id !== null) throw Object.assign(new Error('Guest session has already been claimed'), {statusCode:409, sessionExpired:true});
+          const count = await GuestChatSession.count({where:{session_id:currentSessionId}, transaction});
+          if (count >= 5) throw Object.assign(new Error('Please log in or register to continue chatting.'), {statusCode:400});
+          await GuestChatSession.create({session_id:currentSessionId, user_message:userMessage, assistant_reply:assistantReply,
+            action: manualHandoffEnabled && manualHandoff.isManualRequest(userMessage) ? manualHandoff.actionForRequest(null, null) : null}, {transaction});
+          return count + 1;
+        });
 
-      const newMessageCount = existingCount + 1;
       const remainingQuestions = Math.max(0, 5 - newMessageCount);
 
       return res.status(200).json({
@@ -821,6 +831,7 @@ const chatController = {
       });
 
     } catch (error) {
+      if (error.statusCode) return res.status(error.statusCode).json({success:false, message:error.message, ...(error.sessionExpired ? {sessionExpired:true} : {})});
       console.error('Error processing anonymous chat message:', error);
 
       return res.status(500).json({

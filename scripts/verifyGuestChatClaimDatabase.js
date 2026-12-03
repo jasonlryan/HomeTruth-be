@@ -45,6 +45,10 @@ async function main() {
     await guest('normal','What are survey fees?','Stored advice');
     const normal = await run('normal');
     assert.equal((await ChatHistory.findOne({where:{conversation_id:normal.conversation_id}})).action,null);
+    await guest('stable-action','Find my washer manual','New handoff copy');
+    await GuestChatSession.update({action:{actionId:'find_appliance_manual',homeId:999,itemId:777}}, {where:{session_id:'stable-action'}});
+    const stableAction = await run('stable-action');
+    assert.deepEqual((await ChatHistory.findOne({where:{conversation_id:stableAction.conversation_id}})).action,{actionId:'find_appliance_manual'});
     await guest('manual');
     const results = await Promise.all(Array.from({length:5},()=>run('manual')));
     assert.equal(new Set(results.map(r=>r.conversation_id)).size,1);
@@ -73,6 +77,28 @@ async function main() {
     await ChatHistory.destroy({where:{conversation_id:normal.conversation_id}});
     await rejectStatus(()=>run('normal'),404);
     assert.equal(await GuestChatSession.count({where:{session_id:'normal'}}),0);
+    // Guest completion and claim share one row lock. In either commit order,
+    // a successful append is copied or a stale completion is rejected.
+    const withSession = require('../services/guestChatSessionLock');
+    const append = (sessionId) => withSession({db,Claim},sessionId,async(receipt,transaction)=> {
+      if (receipt.user_id !== null) throw Object.assign(Error('stale'),{statusCode:409});
+      await GuestChatSession.create({session_id:sessionId,user_message:'In-flight turn',assistant_reply:'Advice'}, {transaction});
+    });
+    await guest('claim-first');
+    const claimedFirst = await run('claim-first');
+    await rejectStatus(()=>append('claim-first'),409);
+    assert.equal(await GuestChatSession.count({where:{session_id:'claim-first'}}),0);
+    assert.equal((await run('claim-first')).messageCount,claimedFirst.messageCount);
+    await guest('append-first');
+    await append('append-first');
+    assert.equal((await run('append-first')).messageCount,2);
+    await guest('append-race');
+    const appendRace = await Promise.allSettled([run('append-race'),append('append-race')]);
+    const appendOutcome = appendRace[1];
+    const raceClaim = await run('append-race');
+    assert.equal(raceClaim.messageCount,appendOutcome.status==='fulfilled'?2:1);
+    if (appendOutcome.status==='rejected') assert.equal(appendOutcome.reason.statusCode,409);
+    assert.equal(await GuestChatSession.count({where:{session_id:'append-race'}}),0);
     // Legacy null actions still rehydrate without inventing a home or item.
     assert.deepEqual(offerForStoredReply({action:null,userMessage:'Find my washer manual',assistantReply:reply}),{actions:[{actionId:'find_appliance_manual'}]});
     await migration.down(q); await migration.up(q,Sequelize);
