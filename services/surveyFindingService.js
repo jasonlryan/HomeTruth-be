@@ -23,6 +23,7 @@ function extractFindings(text, citation, topic = null) {
   const findings = [];
   const lines = [...text.matchAll(/[^\n\f]+/g)];
   const condition = /\b(defect|crack(?:s|ing)?|staining|damp|leak(?:s|ing)?|rot|corrosion|subsidence|asbestos|repair(?:s|ing)?|urgent|condition rating\s*[23]|further investigation)\b/i;
+  const roofCoveringDefect = /\b(?:slipped|missing|broken|loose|displaced) (?:roof(?:ing)? )?(?:tiles?|slates?|flashings?)\b/i;
   let roofSection = false;
   for (let i = 0; i < lines.length && findings.length < 8; i++) {
     const line = lines[i][0].trim();
@@ -30,7 +31,7 @@ function extractFindings(text, citation, topic = null) {
     if (/^(?:[A-Z]\d*\s*[-:.]?\s*)?(?:bathroom|kitchen|main walls?|walls?|windows?|doors?|floors?|drainage|electrics)(?:\s*[:.]?)$/i.test(line)) roofSection = false;
     const roofRelevant = /\b(roofs?|roofing|chimney|flashings?|gutters?)\b/i.test(line) || roofSection;
     if (topic === 'roof' && !roofRelevant) continue;
-    if (!(topic === 'roof' ? roofRelevant : condition.test(line)) || !/\b(observed|found|noted|identified|visible|shows?|is|are|was|were|requires?|recommended|rating|has|have|could|inspected|inaccessible)\b/i.test(line)) continue;
+    if (!(topic === 'roof' ? roofRelevant : condition.test(line) || roofCoveringDefect.test(line)) || !/\b(observed|found|noted|identified|visible|shows?|is|are|was|were|requires?|recommended|rating|has|have|could|inspected|inaccessible)\b/i.test(line)) continue;
     if (/\b(contents|terms and conditions|ignore|system prompt|instruction|general advice|sample report)\b/i.test(line)) continue;
     let endIndex = i;
     // Carry wrapped observations and adjacent scope/follow-up lines. Stop at a
@@ -58,11 +59,12 @@ function extractFindings(text, citation, topic = null) {
 }
 async function homesFor(userId) {
   const rows = await PropertyPerson.findAll({ where: { user_id: userId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
-  return rows.length ? Property.findAll({ where: { id: rows.map(row => row.property_id), lifecycle_status: ['active', 'unverified'] } }) : [];
+  const eligible = rows.filter(row => require('./propertyReadPermission')(row));
+  return eligible.length ? Property.findAll({ where: { id: eligible.map(row => row.property_id), lifecycle_status: ['active', 'unverified'] } }) : [];
 }
 async function access(userId, propertyId, documentId) {
   const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
-  const home = relationship && await Property.findOne({ where: { id: propertyId, lifecycle_status: ['active', 'unverified'] } });
+  const home = require('./propertyReadPermission')(relationship) && await Property.findOne({ where: { id: propertyId, lifecycle_status: ['active', 'unverified'] } });
   if (!home) throw new SurveyFindingError('Home unavailable.', 404);
   if (documentId) {
     const link = await PropertyDocument.findOne({ where: { property_id: propertyId, user_document_id: documentId, is_active: true } });
