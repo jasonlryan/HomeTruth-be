@@ -46,7 +46,7 @@ Object.assign(
     CLIENT_SECRET: "demo",
   },
 );
-delete process.env.PARTNER_EVIDENCE_APPROVED_PROGRAMME_IDS;
+process.env.PARTNER_EVIDENCE_APPROVED_PROGRAMME_IDS = "";
 const db = require("../../config/database");
 const M = require("../../models");
 const Evidence = require("../../services/partnerEvidenceService");
@@ -344,6 +344,7 @@ async function verify() {
       Evidence.report(fixture.staff.privacy_auditor.id, programme.id, {
         month,
       }),
+      (error) => error.statusCode === 403,
     );
     const exported = await Evidence.report(
       fixture.staff.analyst.id,
@@ -356,7 +357,7 @@ async function verify() {
       "Verified default-off gate, scoped real-MySQL aggregates, 10 eligible / 5 engaging = 50%, duplicate-event deduplication, restored withdrawal, both protected cells, empty/small partitions, definitions-only auditor and fresh export.",
     );
   } finally {
-    delete process.env.PARTNER_EVIDENCE_APPROVED_PROGRAMME_IDS;
+    process.env.PARTNER_EVIDENCE_APPROVED_PROGRAMME_IDS = "";
   }
 }
 const command = process.argv[2];
