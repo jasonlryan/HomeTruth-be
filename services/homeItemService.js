@@ -102,12 +102,12 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
         }
       }
       const reminder = Task && await Task.findOne({ where: { property_id: id(home), source_model: 'HomeItem', source_id: item.id, generation_key: `item:${home}:${item.id}:service_due` } });
-      return { ...response(item), evidence, vaultManual: await vaultMatch(user, home, item, evidence), serviceReminder: reminder ? { id: reminder.id, status: reminder.status, dueDate: reminder.due_date, basis: reminder.metadata } : null };
+      return { ...response(item), evidence, vaultManual: await vaultMatch(user, home, item, evidence), serviceReminder: reminder ? { id: reminder.id, canRequestQuote: reminder.assigned_user_id === id(user), status: reminder.status, dueDate: reminder.due_date, basis: reminder.metadata } : null };
     },
     async create(user, home, payload) {
       await permission(user, home, true);
       validate(Joi.object({ requestKey: Joi.string().guid().required(), record: record.required() }).required(), payload);
-      if (payload.record.history?.some(event => event.eventId || event.visitId || event.status)) throw new ItemError('Save the item first, then record its visits.');
+      if (payload.record.history?.some(event => event.eventId || event.visitId || event.status || event.providerContact)) throw new ItemError('Save the item first, then record its visits.');
       const [row] = await Item.findOrCreate({ where: { property_id: id(home), request_key: payload.requestKey }, defaults: { created_by_user_id: id(user), record: payload.record, version: 1, archived: false } });
       return response(row);
     },

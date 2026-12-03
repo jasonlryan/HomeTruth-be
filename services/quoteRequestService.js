@@ -3,6 +3,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { PropertyPerson, PropertyTask, EvidenceSource, PropertyDocument } = require('../models');
 const { QuoteRequest, QuoteDispatch, ContractorQuotation } = require('../models/quoteRequest');
 const survey = require('./surveyPassageService');
+const serviceQuoteSource = require('./serviceQuoteSource');
 class QuoteError extends Error {
   constructor(message, statusCode = 400) { super(message); this.statusCode = statusCode; }
 }
@@ -26,6 +27,8 @@ async function authorize(userId, propertyId, transaction) {
   if (!['contribute', 'manage', 'admin'].includes(relationship.permission_level)) throw new QuoteError('Permission to contribute is required.', 403);
 }
 async function source(userId, propertyId, taskId, transaction) {
+  const reminder = await PropertyTask.findOne({ where: { id: taskId, property_id: propertyId, assigned_user_id: userId }, transaction, lock: transaction.LOCK.UPDATE });
+  if (reminder?.source_type === 'system' && reminder.source_model === 'HomeItem' && reminder.task_type === 'service_due') return serviceQuoteSource(userId, propertyId, reminder, transaction, QuoteError);
   const task = await PropertyTask.findOne({ where: { id: taskId, property_id: propertyId, assigned_user_id: userId, source_type: 'manual', source_model: 'EvidenceSource' }, transaction, lock: transaction.LOCK.UPDATE });
   const evidence = task && await EvidenceSource.findOne({ where: { id: task.source_id, property_id: propertyId }, transaction, lock: transaction.LOCK.UPDATE });
   if (!evidence?.user_document_id || !evidence.locator) throw new QuoteError('The saved survey passage is unavailable.', 409);
@@ -35,6 +38,10 @@ async function source(userId, propertyId, taskId, transaction) {
   if (!survey.selectionMatchesPage(page, evidence.locator)) throw new QuoteError('The survey passage changed. Review the source again.', 409);
   const snapshot = { documentId: evidence.user_document_id, evidenceSourceId: evidence.id, pageNumber: evidence.page_number, start: evidence.locator.start, end: evidence.locator.end, digest: evidence.locator.digest, excerpt: page.text.slice(evidence.locator.start, evidence.locator.end) };
   return { task, evidence, snapshot };
+}
+function deliveryEvidence(snapshot) {
+  if (snapshot.sourceKind !== 'service_history') return snapshot;
+  return { sourceKind: 'service_history', itemName: snapshot.itemName, brand: snapshot.identity?.brand || null, model: snapshot.identity?.model || null, dueDate: snapshot.dueDate, previousServiceDate: snapshot.visit.date, description: snapshot.visit.description };
 }
 function same(a, b) { return isDeepStrictEqual(a, b); }
 function withoutSource(result) {
@@ -50,27 +57,33 @@ async function run(userId, propertyId, taskId, body, action) {
   propertyId = id(propertyId); taskId = id(taskId);
   return db.transaction(async transaction => {
     await authorize(userId, propertyId, transaction);
-    let row = await QuoteRequest.findOne({ where: { property_id: propertyId, task_id: taskId, created_by_user_id: userId }, transaction, lock: transaction.LOCK.UPDATE });
+    let current = null, sourceError = null;
+    try { current = await source(userId, propertyId, taskId, transaction); }
+    catch (error) { if (!error.statusCode || error.statusCode >= 500) throw error; sourceError = error; }
+    const where = { property_id: propertyId, task_id: taskId, created_by_user_id: userId };
+    if (current) where.source_cycle = current.cycle || 'survey';
+    let row = await QuoteRequest.findOne({ where, order: [['id', 'DESC']], transaction, lock: transaction.LOCK.UPDATE });
     if (action === 'read') {
       // Keep the saved draft visible even if its evidence is no longer available.
       const task = await PropertyTask.findOne({ where: { id: taskId, property_id: propertyId, assigned_user_id: userId }, transaction });
       if (!task) throw new QuoteError('Follow-up unavailable.', 404);
-      let evidenceAvailable = true;
-      try { const current = await source(userId, propertyId, taskId, transaction); if (row && !same(current.snapshot, row.evidence_snapshot)) evidenceAvailable = false; }
+      let evidenceAvailable = true, preview = null;
+      try { if (sourceError) throw sourceError; preview = current; if (row && !same(current.snapshot, row.evidence_snapshot)) evidenceAvailable = false; }
       catch (error) { if (!error.statusCode || error.statusCode >= 500) throw error; evidenceAvailable = false; }
-      if (!row) return { request: null, evidenceAvailable };
+      if (!row) return { request: null, evidenceAvailable, evidence_snapshot: preview?.snapshot || null, suggestions: preview?.suggestions || null, contactAvailable: preview?.contactAvailable, source_cycle: preview?.cycle || 'survey' };
       const result = await details(row, transaction);
       return { ...(evidenceAvailable ? result : withoutSource(result)), evidenceAvailable };
     }
-    const current = await source(userId, propertyId, taskId, transaction);
+    if (sourceError) throw sourceError;
+    if (current.itemId && body.sourceCycle !== current.cycle) throw new QuoteError('This service reminder changed. Reopen it before continuing.', 409);
     if (action === 'save') {
       const values = fields(body);
-      if (!row) row = await QuoteRequest.create({ ...values, property_id: propertyId, task_id: taskId, created_by_user_id: userId, evidence_source_id: current.evidence.id, evidence_snapshot: current.snapshot }, { transaction });
+      if (!row) row = await QuoteRequest.create({ ...values, property_id: propertyId, task_id: taskId, created_by_user_id: userId, source_cycle: current.cycle || 'survey', source_kind: current.itemId ? 'service_history' : 'survey', source_item_id: current.itemId || null, evidence_source_id: current.evidence?.id || null, evidence_snapshot: current.snapshot }, { transaction });
       else {
         if (row.status === 'sent' || row.status === 'ambiguous') throw new QuoteError('This request is locked after delivery. Review the recorded outcome.', 409);
         if (Object.keys(values).some(key => values[key] !== row[key]) || !same(current.snapshot, row.evidence_snapshot)) {
           if (body.revision !== row.revision) throw new QuoteError('This draft changed. Reload before editing.', 409);
-          await row.update({ ...values, evidence_snapshot: current.snapshot, evidence_source_id: current.evidence.id, revision: row.revision + 1, approved_revision: null, approved_at: null, approved_by_user_id: null, status: 'draft' }, { transaction });
+          await row.update({ ...values, evidence_snapshot: current.snapshot, source_cycle: current.cycle || 'survey', source_kind: current.itemId ? 'service_history' : 'survey', source_item_id: current.itemId || null, evidence_source_id: current.evidence?.id || null, revision: row.revision + 1, approved_revision: null, approved_at: null, approved_by_user_id: null, status: 'draft' }, { transaction });
         }
       }
     } else {
@@ -89,7 +102,7 @@ async function run(userId, propertyId, taskId, body, action) {
         }
         if (['sent', 'ambiguous'].includes(row.status)) throw new QuoteError('Delivery already recorded; an ambiguous outcome must be reviewed before any resend.', 409);
         if (row.approved_revision !== row.revision || row.approved_by_user_id !== userId) throw new QuoteError('Approve this exact request before delivery.', 409);
-        await QuoteDispatch.create({ quote_request_id: row.id, request_key: body.requestId, revision: row.revision, outcome: body.outcome, payload: { recipientName: row.recipient_name, recipientEmail: row.recipient_email, scope: row.scope, evidence: row.evidence_snapshot, synthetic: true } }, { transaction });
+        await QuoteDispatch.create({ quote_request_id: row.id, request_key: body.requestId, revision: row.revision, outcome: body.outcome, payload: { recipientName: row.recipient_name, recipientEmail: row.recipient_email, scope: row.scope, evidence: deliveryEvidence(row.evidence_snapshot), synthetic: true } }, { transaction });
         await row.update({ status: body.outcome }, { transaction });
       } else if (action === 'reconcile') {
         if (!['sent', 'failed'].includes(body.outcome)) throw new QuoteError('Choose the checked synthetic delivery result.');

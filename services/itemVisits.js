@@ -11,7 +11,7 @@ module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEv
   return {
     async append(user, home, itemId, payload) {
       validate(Joi.object({ version: Joi.number().integer().positive().required(), event: eventSchema.required() }).required(), payload);
-      if (payload.event.recordedAt || payload.event.recordedBy) throw new ItemError('Visit audit fields are assigned by HomeTruth.');
+      if (payload.event.recordedAt || payload.event.recordedBy || payload.event.providerContact?.confirmedAt || payload.event.providerContact?.confirmedBy) throw new ItemError('Visit audit fields are assigned by HomeTruth.');
       await items.find(user, home, itemId, true);
       return db.transaction(async transaction => {
         await items.permission(user, home, true, { transaction, lock: transaction.LOCK.UPDATE });
@@ -22,7 +22,9 @@ module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEv
         const retry = history.find(row => row.eventId === event.eventId);
         if (retry) {
           const { recordedAt, recordedBy, ...original } = retry;
-          if (!isDeepStrictEqual(original, event)) throw new ItemError('This retry key already recorded another visit.', 409);
+          const comparable = { ...original };
+          if (comparable.providerContact) { const { confirmedBy, confirmedAt, ...contact } = comparable.providerContact; comparable.providerContact = contact; }
+          if (!isDeepStrictEqual(comparable, event)) throw new ItemError('This retry key already recorded another visit.', 409);
           return { id: item.id, version: item.version, record: item.record };
         }
         if (item.version !== payload.version) throw new ItemError('The item changed. Reload before recording the visit.', 409);
@@ -46,7 +48,8 @@ module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEv
           if (!link || link.match_status !== 'user_confirmed') throw new ItemError('Choose confirmed evidence for this item.');
           await items.document(user, link.user_document_id, { transaction });
         }
-        const nextHistory = [...history, { ...event, recordedAt: new Date().toISOString(), recordedBy: id(user) }];
+        const auditedEvent = { ...event, ...(event.providerContact ? { providerContact: { ...event.providerContact, confirmedBy: id(user), confirmedAt: now().toISOString() } } : {}) };
+        const nextHistory = [...history, { ...auditedEvent, recordedAt: new Date().toISOString(), recordedBy: id(user) }];
         if (nextHistory.length > 200) throw new ItemError('This item has reached its history limit.');
         const nextRecord = { ...item.record, history: nextHistory };
         const { manufacturerManualLink, ...editableRecord } = nextRecord;
