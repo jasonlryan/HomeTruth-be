@@ -39,6 +39,18 @@ test('supports an ordinary boundary wall observation with an uninspected roof li
   const text = 'Building survey: 30 Synthetic Close\nSurvey findings and observations\nThe front boundary wall has a visible diagonal crack.\nThe roof was not inspected.';
   assert.equal(service.extractFindings(text, {}).at(0).text, text.slice(text.indexOf('The front')));
 });
+test('general findings quote observed slipped tiles together with inspection and cause limitations',async()=>{
+  const f=fixture();
+  f.doc.text_content='\n\nSynthetic Building Survey\nSurvey inspection: Slipped roof tiles were observed. The loft was inaccessible. \nThe cause of the roof defect could not be established.';
+  const result=await f.service.answer(1,{propertyId:2,question:'What did my survey flag?'});
+  assert.equal(result.status,'answered');assert.equal(result.findings.length,1);
+  const finding=result.findings[0];
+  assert.equal(finding.text,f.doc.text_content.slice(f.doc.text_content.indexOf('Survey inspection:')));
+  assert.equal(finding.citation.documentId,9);
+  assert.equal(finding.citation.excerpt,finding.text);
+  assert.equal(f.doc.text_content.slice(finding.citation.start,finding.citation.end),finding.text);
+  assert.equal(f.service.extractFindings('Survey notes\nRoof tiles were present.\nThe loft was inaccessible.',{}).length,0,'ordinary roof description is not a general defect finding');
+});
 test('reports genuine absence and does not treat survey category as classification', async () => {
   const { service, doc } = fixture(); doc.name = 'Electrical certificate.pdf'; doc.doc_type = 'Certificate'; doc.category = 'surveys_reports';
   assert.equal((await service.answer(1, { propertyId: 2 })).status, 'missing_survey');
