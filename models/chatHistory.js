@@ -16,6 +16,8 @@ const ChatHistory = sequelize.define('chat_history', {
     allowNull: true, // Allow null for backward compatibility
     index: true // Add index for faster queries
   },
+  property_id: { type: DataTypes.INTEGER, allowNull: true },
+  evidence_scope: { type: DataTypes.JSON, allowNull: true },
   userMessage: {
     type: DataTypes.TEXT,
     allowNull: false

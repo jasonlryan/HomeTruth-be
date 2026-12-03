@@ -7,11 +7,11 @@ function fixture(overrides = {}) {
   const calls = [];
   const models = {};
   for (const name of ['PropertyPerson', 'Property', 'PropertyAddress', 'PropertyDocument', 'UserDocument', 'EvidenceSource', 'PropertyFact']) models[name] = {
-    findOne: async query => { calls.push([name, query]); return name === 'UserDocument' ? doc : { id: name === 'PropertyDocument' ? 4 : 2, property_id: 2 }; },
-    findAll: async query => { calls.push([name, query]); return name === 'PropertyPerson' ? [{ property_id: 2 }] : name === 'Property' ? [{ id: 2 }] : name === 'PropertyDocument' ? [{ id: 4, property_id: 2, user_document_id: 9 }] : name === 'UserDocument' ? [doc] : []; }
+    findOne: async query => { calls.push([name, query]); return name === 'UserDocument' ? doc : { id: name === 'PropertyDocument' ? 4 : 2, property_id: 2, relationship_status:'active',permission_level:'read' }; },
+    findAll: async query => { calls.push([name, query]); return name === 'PropertyPerson' ? [{ property_id: 2,relationship_status:'active',permission_level:'read' }] : name === 'Property' ? [{ id: 2 }] : name === 'PropertyDocument' ? [{ id: 4, property_id: 2, user_document_id: 9 }] : name === 'UserDocument' ? [doc] : []; }
   };
   for (const [name, methods] of Object.entries(overrides)) if (models[name]) Object.assign(models[name], methods);
-  const sandbox = { module: { exports: {} }, require: name => { if (name === './surveyPassageService') return overrides.passage; assert.equal(name, '../models'); return models; } };
+  const sandbox = { module: { exports: {} }, require: name => { if(name === './propertyReadPermission') return require('../services/propertyReadPermission'); if (name === './surveyPassageService') return overrides.passage; assert.equal(name, '../models'); return models; } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../services/surveyFindingService'), 'utf8'), sandbox);
   return { service: sandbox.module.exports, calls, doc, models };
 }
@@ -23,6 +23,16 @@ test('quotes real survey observations and keeps limits and recommendations with 
   assert.equal(result.findings[0].citation.excerpt, doc.text_content.slice('Observation\n'.length));
   assert.equal(result.findings[0].citation.documentId, 9);
   assert.ok(calls.some(([model, query]) => model === 'UserDocument' && query.where.user_id === 1));
+});
+test('survey access rejects future and expired active relationships',async()=>{
+  for(const dates of [{start_date:'2999-01-01'},{end_date:'2000-01-01'}]) {
+    const relationship={property_id:2,relationship_status:'active',permission_level:'read',...dates};
+    const f=fixture({PropertyPerson:{findOne:async()=>relationship,findAll:async()=>[relationship]}});
+    await assert.rejects(f.service.answer(1,{propertyId:2}),error=>error.statusCode===404);
+    const unselected=await f.service.answer(1,{});
+    assert.equal(unselected.status,'choose_property');
+    assert.deepEqual(Array.from(unselected.choices),[]);
+  }
 });
 test('supports an ordinary boundary wall observation with an uninspected roof limitation', () => {
   const { service } = fixture();
@@ -97,7 +107,7 @@ test('explicit survey upload role recognises pending text but rejects readable n
  assert.equal((await f.service.answer(1,{propertyId:2})).status,'missing_survey');
 });
 test('read only missing survey response does not instruct user to upload',async()=>{
- const f=fixture({PropertyPerson:{findOne:async()=>({permission_level:'read'})},UserDocument:{findAll:async()=>[]}});
+ const f=fixture({PropertyPerson:{findOne:async()=>({permission_level:'read',relationship_status:'active'})},UserDocument:{findAll:async()=>[]}});
  const result=await f.service.answer(1,{propertyId:2});
  assert.equal(result.status,'missing_survey'); assert.equal(result.canUpload,false);
  assert.ok(!result.message.startsWith('Upload'));
@@ -115,7 +125,7 @@ test('roof question excludes unrelated observed defects and supports explicit li
 });
 test('roof quote carries caveats with precise verified page-two locator and contributor eligibility',async()=>{
  const text='The roof has cracked slates.\nInspection limit\nThe roof void was not accessible.\nRecommended follow-up\nA roofer inspection is recommended.';
- const f=fixture({passage:{getPages:async()=>[{pageNumber:2,text,digest:'a'.repeat(64)}]},PropertyPerson:{findOne:async()=>({permission_level:'contribute'})}});
+ const f=fixture({passage:{getPages:async()=>[{pageNumber:2,text,digest:'a'.repeat(64)}]},PropertyPerson:{findOne:async()=>({permission_level:'contribute',relationship_status:'active'})}});
  f.doc.file_type='.pdf'; f.doc.file_path='/fixture.pdf';
  f.doc.text_content='Building survey\nThe wall has a visible crack.';
  const result=await f.service.answer(1,{propertyId:2,topic:'roof'});

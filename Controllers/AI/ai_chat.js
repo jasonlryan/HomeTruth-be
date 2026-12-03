@@ -1,4 +1,5 @@
 const surveyHandoff = require('../../services/askSurveyHandoff');
+const chatScope = require('../../services/chatScope');
 const manualHandoff = require('../../services/askManualHandoff');
 const { chatPagination } = require('../../utils/chatPagination');
 const { reviewDocumentAnswer } = require('../../services/documentEvidenceReview');
@@ -146,6 +147,10 @@ async function answerGuestQuestion(userMessage, currentSessionId) {
 }
 
 const manualHandoffEnabled = process.env.HT356_ASK_MANUAL_HANDOFF === 'true';
+const recheckedStoredReply = chat => chat.action?.actionId === surveyHandoff.actionId ? surveyHandoff.signedInReply :
+  chat.action?.actionId === 'find_appliance_manual' ? manualHandoff.reply :
+  chat.action?.actionId === 'select_chat_home' ? 'Which home is this question about?' :
+  chat.evidence_scope?.kind === 'public' ? chat.assistantReply : 'Ask again to check the evidence you can currently access.';
 
 const chatController = {
   async handleChat(req, res) {
@@ -153,7 +158,7 @@ const chatController = {
       const user_id = req.user?.id;
       const {
         userMessage,
-        conversation_id,
+        conversation_id: requestedConversationId,
         is_saved = false,
         search_web = false,
         propertyId,
@@ -173,6 +178,18 @@ const chatController = {
         });
       }
   
+      let conversation_id = requestedConversationId;
+      let homeContinuation = null;
+      if (req.body.homeContext?.chatHistoryId != null) {
+        homeContinuation = await ChatHistory.findOne({where:{id:req.body.homeContext.chatHistoryId,user_id:parseInt(user_id)}});
+        if (!homeContinuation || (homeContinuation.action?.actionId !== 'select_chat_home' && !homeContinuation.evidence_scope?.homeRequest) || homeContinuation.userMessage !== userMessage) {
+          return res.status(404).json({success:false,message:'Home conversation not found'});
+        }
+        if (conversation_id && conversation_id !== homeContinuation.conversation_id) {
+          return res.status(400).json({success:false,message:'Home conversation does not match'});
+        }
+        conversation_id = homeContinuation.conversation_id;
+      }
       // Generate conversation ID for new conversations
       let currentConversationId = conversation_id || `conv_${Date.now()}_${user_id}`;
   
@@ -204,6 +221,9 @@ const chatController = {
   
       let messageCount = messageCountResult;
       let previousChats = previousChatsResult;
+      const scope = chatScope.resolve(selectedPropertyId || req.body.surveyContext?.propertyId, previousChats);
+      selectedPropertyId = scope.propertyId;
+      previousChats = scope.history;
   
       // Check conversation message limit (5 follow-up questions = 6 total messages including initial)
       // if (conversation_id && messageCount >= 6) {
@@ -215,10 +235,12 @@ const chatController = {
       // }
   
       // Build conversation history for OpenAI
-      const conversationHistory = previousChats.filter(chat => !surveyHandoff.isSurveyRequest(chat.userMessage) && chat.action?.actionId !== surveyHandoff.actionId).flatMap(chat => [
-        { role: 'user', content: chat.userMessage },
-        { role: 'assistant', content: chat.assistantReply }
-      ]);
+      // Historical generated answers have no verified document provenance. Read
+      // current evidence again rather than replaying withdrawn source material.
+      const conversationHistory = [];
+      conversationHistory.push(...previousChats.filter(chat => chat.evidence_scope?.kind === 'public').flatMap(chat => [
+        {role:'user',content:chat.userMessage},{role:'assistant',content:chat.assistantReply}
+      ]));
   
       // Check if user wants to save this conversation and validate saved conversation limit
       let savedConversationsCount = 0;
@@ -262,8 +284,13 @@ const chatController = {
           if (!existingSurveyChat || existingSurveyChat.action?.actionId !== surveyHandoff.actionId || existingSurveyChat.userMessage !== userMessage) {
             return res.status(404).json({success:false,message:'Survey conversation not found'});
           }
+          if (conversation_id && conversation_id !== existingSurveyChat.conversation_id) {
+            return res.status(400).json({success:false,message:'Survey conversation does not match'});
+          }
+          selectedPropertyId = propertyId || property_id || req.body.surveyContext?.propertyId || chatScope.propertyForRow(existingSurveyChat);
           currentConversationId = existingSurveyChat.conversation_id;
           previousChats = await ChatHistory.findAll({where:{user_id:parseInt(user_id),conversation_id:currentConversationId},order:[['createdAt','ASC']]});
+          previousChats = chatScope.resolve(selectedPropertyId, previousChats).history;
           messageCount = previousChats.length;
         }
         const supportedSurveyOperation = surveyHandoff.isFindingsRequest(userMessage);
@@ -274,14 +301,14 @@ const chatController = {
           documentId: req.body.surveyContext?.documentId,
           question: userMessage
         });
-        const surveyTurn = {user_id:parseInt(user_id), conversation_id:currentConversationId, userMessage,
+        const surveyTurn = {user_id:parseInt(user_id), conversation_id:currentConversationId, property_id:result.propertyId || selectedPropertyId || null, userMessage,
           assistantReply: !supportedSurveyOperation ? result.message : surveyHandoff.signedInReply,
           action: !supportedSurveyOperation ? null : surveyHandoff.actionForRequest(result)};
         const savedChat = existingSurveyChat
           ? await existingSurveyChat.update(surveyTurn)
           : await ChatHistory.create({...surveyTurn,is_saved});
         const chatHistory = [...previousChats.filter(chat => chat.id !== savedChat.id), savedChat].map(chat => ({id:chat.id,
-          userMessage:chat.userMessage, assistantReply:chat.assistantReply,
+          userMessage:chat.userMessage, assistantReply:chat.id === savedChat.id ? chat.assistantReply : recheckedStoredReply(chat),
           ...surveyHandoff.offerForStoredReply(chat),
           ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))}));
         const totalSurveyMessages = messageCount + (existingSurveyChat ? 0 : 1);
@@ -293,15 +320,29 @@ const chatController = {
           maxSavedConversations:3}});
       }
 
+      if (!selectedPropertyId && !assistanceIntent && chatScope.isHomeQuestion(userMessage)) {
+        const properties = await chatScope.homeChoices(user_id);
+        if (properties.length === 1) selectedPropertyId = properties[0].id;
+        else {
+          const assistantReply = properties.length ? 'Which home is this question about?' : 'Add a home so I can check its private records.';
+          const turn = {user_id:parseInt(user_id),conversation_id:currentConversationId,userMessage,assistantReply,property_id:null,
+            action:{actionId:'select_chat_home'},is_saved};
+          const savedChat = homeContinuation ? await homeContinuation.update(turn) : await ChatHistory.create(turn);
+          return res.status(201).json({success:true,data:{conversation_id:currentConversationId,savedChat,
+            chatHistory:[savedChat],actions:[savedChat.action],homeContext:{status:properties.length?'property_required':'property_missing',properties,chatHistoryId:savedChat.id}}});
+        }
+      }
       // Parallelize unified retrieval, web search, and saved count fetch (if needed) for better performance
       const offerManual = assistanceIntent;
-      const searchWeb = search_web === true && !offerManual;
+      const externalQuery = chatScope.externalQuery(userMessage, selectedPropertyId, previousChats);
+      const searchWeb = search_web === true && !offerManual && Boolean(externalQuery);
       const parallelTasks = [
         offerManual ? UnifiedRetrievalService.actionContext(user_id, selectedPropertyId) :
         UnifiedRetrievalService.assembleAssistantContext({
           query: userMessage,
           userId: user_id,
-          propertyId: selectedPropertyId
+          propertyId: selectedPropertyId,
+          includeUserDocuments: Boolean(selectedPropertyId)
         }).catch(err => {
           if (err.name === 'UnifiedRetrievalAccessError') {
             throw err;
@@ -319,7 +360,7 @@ const chatController = {
             [err.message]
           );
         }),
-        searchWeb ? WebSearchService.searchWeb(userMessage, 5).catch(err => {
+        searchWeb ? WebSearchService.searchWeb(externalQuery, 5).catch(err => {
           console.error('Error performing web search:', err);
           return { sources: [], content: '', hasResults: false };
         }) : Promise.resolve({ sources: [], content: '', hasResults: false })
@@ -389,7 +430,7 @@ const chatController = {
         if (offerManual) {
           assistantReply = manualHandoff.reply;
         } else if (retrievalContext.sourceSummary.sourceClasses?.includes('uploaded_user_document')) {
-          assistantReply = await reviewDocumentAnswer({ client: openai, model: 'gpt-4o-mini', question: userMessage, context: relevantContext, priorQuestions: previousChats.map(chat => chat.userMessage) });
+          assistantReply = await reviewDocumentAnswer({ client: openai, model: 'gpt-4o-mini', question: userMessage, context: relevantContext, priorQuestions: [] });
         } else {
         const response = await openai.chat.completions.create({
           model: 'gpt-4o-mini', // Faster than gpt-4, still excellent quality
@@ -422,14 +463,18 @@ const chatController = {
         }
       }
       // Save to DB with conversation ID and is_saved flag
-      const savedChat = await ChatHistory.create({
+      const chatTurn = {
         user_id: parseInt(user_id),
         conversation_id: currentConversationId,
+        property_id: selectedPropertyId,
+        evidence_scope: {homeRequest:Boolean(homeContinuation),kind: !chatScope.isPrivate(userMessage,selectedPropertyId) &&
+          !retrievalContext.sourceSummary.sourceClasses?.some(source => ['uploaded_user_document','property_record'].includes(source)) ? 'public' : 'private'},
         userMessage,
         assistantReply,
         action: applianceAction,
         is_saved: is_saved
-      });
+      };
+      const savedChat = homeContinuation ? await homeContinuation.update(chatTurn) : await ChatHistory.create(chatTurn);
 
       if (selectedPropertyId) {
         PilotAnalyticsService.recordEvent({
@@ -449,7 +494,7 @@ const chatController = {
       }
   
       // Calculate message counts without redundant queries (use data we already have)
-      const totalMessages = messageCount + 1;
+      const totalMessages = messageCount + (homeContinuation ? 0 : 1);
       const isConversationEnded = totalMessages >= 6;
       const remainingQuestions = Math.max(0, 6 - totalMessages);
   
@@ -459,10 +504,10 @@ const chatController = {
         : savedConversationsCount;
   
       // Build chat history array from existing data + new message (avoid redundant query)
-      const chatHistoryArray = previousChats.map(chat => ({
+      const chatHistoryArray = previousChats.filter(chat => chat.id !== savedChat.id).map(chat => ({
         id: chat.id,
         userMessage: chat.userMessage,
-        assistantReply: surveyHandoff.storedReply(chat),
+        assistantReply: recheckedStoredReply(chat),
         ...surveyHandoff.offerForStoredReply(chat),
         ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
       }));
@@ -482,6 +527,7 @@ const chatController = {
           ...surveyHandoff.offerForStoredReply(savedChat),
         ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat)),
           conversation_id: currentConversationId,
+          propertyId: selectedPropertyId,
           remainingQuestions: remainingQuestions,
           conversationEnded: isConversationEnded,
           is_saved: is_saved,
@@ -685,9 +731,19 @@ const chatController = {
         offset: offset
       });
 
+      // Keep pagination stable while hiding individually unavailable home rows.
+      const unavailableHomes = new Set();
+      for (const propertyId of new Set(chatHistory.map(chatScope.propertyForRow).filter(Boolean))) {
+        try { await UnifiedRetrievalService.requirePropertyMembership(user_id, propertyId); }
+        catch (error) {
+          if (error.name !== 'UnifiedRetrievalAccessError') throw error;
+          unavailableHomes.add(String(propertyId));
+        }
+      }
       // Group by conversation for better organization
       const conversationGroups = {};
       chatHistory.forEach(chat => {
+        const unavailable = unavailableHomes.has(String(chatScope.propertyForRow(chat)));
         const convId = chat.conversation_id || 'default';
         if (!conversationGroups[convId]) {
           conversationGroups[convId] = {
@@ -699,10 +755,11 @@ const chatController = {
           };
         }
         conversationGroups[convId].messages.push({
-          ...(chat.toJSON ? chat.toJSON() : chat),
-          assistantReply:surveyHandoff.storedReply(chat),
-          ...surveyHandoff.offerForStoredReply(chat),
-        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
+          ...(unavailable ? {id:chat.id, conversation_id:convId, userMessage:'Home conversation unavailable', action:null, property_id:null} : (chat.toJSON ? chat.toJSON() : chat)),
+          assistantReply: unavailable ? 'Access to this home is no longer available.' : recheckedStoredReply(chat),
+          ...(!unavailable && surveyHandoff.offerForStoredReply(chat)),
+          ...(!unavailable && chat.action?.actionId === 'select_chat_home' ? {actions:[chat.action]} : {}),
+          ...(!unavailable && manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
         });
         conversationGroups[convId].messageCount++;
         conversationGroups[convId].isComplete = conversationGroups[convId].messageCount >= 6;
@@ -722,6 +779,7 @@ const chatController = {
 
     } catch (error) {
       console.error('Error retrieving chat history:', error);
+      if (error.name === 'UnifiedRetrievalAccessError') return res.status(error.statusCode || 404).json({success:false,message:error.message});
       return res.status(500).json({
         success: false,
         message: 'Internal server error',
@@ -765,7 +823,7 @@ const chatController = {
       const previewIds = groups.flatMap(group => [group.previewId, group.latestId]);
       const previews = previewIds.length ? await ChatHistory.findAll({
         where: { user_id: Number(user_id), id: { [Op.in]: previewIds } },
-        attributes: ['id', 'userMessage', 'is_saved'],
+        attributes: ['id', 'userMessage', 'is_saved', 'property_id', 'action', 'evidence_scope'],
       }) : [];
       const byId = new Map(previews.map(row => [Number(row.id), row]));
       const conversationList = groups.map(group => ({
@@ -775,7 +833,9 @@ const chatController = {
         isComplete: Number(group.messageCount) >= 6,
         remainingQuestions: Math.max(0, 6 - Number(group.messageCount)),
         is_saved: Boolean(byId.get(Number(group.latestId))?.is_saved),
-        preview: byId.get(Number(group.previewId))?.userMessage
+        preview: byId.get(Number(group.previewId))?.evidence_scope?.kind !== 'public'
+          ? 'Private home conversation'
+          : byId.get(Number(group.previewId))?.userMessage
           ? byId.get(Number(group.previewId)).userMessage.substring(0, 100) + '...'
           : 'No messages',
       }));

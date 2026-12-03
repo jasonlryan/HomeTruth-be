@@ -58,11 +58,12 @@ function extractFindings(text, citation, topic = null) {
 }
 async function homesFor(userId) {
   const rows = await PropertyPerson.findAll({ where: { user_id: userId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
-  return rows.length ? Property.findAll({ where: { id: rows.map(row => row.property_id), lifecycle_status: ['active', 'unverified'] } }) : [];
+  const eligible = rows.filter(row => require('./propertyReadPermission')(row));
+  return eligible.length ? Property.findAll({ where: { id: eligible.map(row => row.property_id), lifecycle_status: ['active', 'unverified'] } }) : [];
 }
 async function access(userId, propertyId, documentId) {
   const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
-  const home = relationship && await Property.findOne({ where: { id: propertyId, lifecycle_status: ['active', 'unverified'] } });
+  const home = require('./propertyReadPermission')(relationship) && await Property.findOne({ where: { id: propertyId, lifecycle_status: ['active', 'unverified'] } });
   if (!home) throw new SurveyFindingError('Home unavailable.', 404);
   if (documentId) {
     const link = await PropertyDocument.findOne({ where: { property_id: propertyId, user_document_id: documentId, is_active: true } });

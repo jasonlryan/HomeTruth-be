@@ -34,7 +34,7 @@ test('guest and signed-in Ask offer the same navigation action without search or
     '../../models/index': {User:{findByPk:async()=>({id:7})}, ChatHistory:history, GuestChatSession:history},
     '../../config/env': {ai:{OpenAIKey:'test'}}, '../../services/vectorStore': {},
     '../../services/webSearchService': {}, '../../services/pilotAnalyticsService': {recordEvent:async()=>{}},
-    '../../services/unifiedRetrievalService': {actionContext:async(user,property)=>{
+    '../../services/unifiedRetrievalService': {requirePropertyMembership:async()=>{},actionContext:async(user,property)=>{
       scope.push([user,property]);
       if (property===99) throw Object.assign(Error('Property record not found'),{name:'UnifiedRetrievalAccessError',statusCode:404});
       return {sourceSummary:{sourceClasses:[]},scope:{user,property}};
