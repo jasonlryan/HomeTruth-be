@@ -16,7 +16,7 @@ function isSurvey(document, link) {
   const excluded = /\b(invoice|quotation|quote|receipt|certificate|valuation|insurance|manual)\b/i;
   return !excluded.test(type) && (/\b(building survey|structural survey|homebuyer(?:'s)? report|home survey|condition survey|survey report|rics survey)\b/i.test(type) || (/^survey$/i.test(link.document_role || '') && /\b(survey|surveyor|homebuyer)\b/i.test(text.slice(0, 6000))) || (!excluded.test(document.name) && /\b(survey|homebuyer)\b/i.test(document.name)));
 }
-// Quote entire paragraphs so a finding's qualifications stay attached. Never
+// Quote source observations with adjacent qualifications. Never
 // infer a diagnosis or recommendation from keywords or unreviewed AI metadata.
 function extractFindings(text, citation) {
   if (typeof text !== 'string' || !text.trim()) return [];
@@ -95,12 +95,14 @@ async function answer(userId, options = {}) {
   const { document, link } = selected;
   const result = { propertyId, documentId: document.id };
   const citation = { documentId: document.id, documentName: document.name };
+  let reviewedSnapshot = null;
   let findings = extractFindings(document.text_content, citation);
   if (!findings.length) {
     const sources = await EvidenceSource.findAll({ where: { property_id: propertyId, property_document_id: link.id, user_document_id: document.id, source_type: 'user_document' } });
     if (sources.length) {
       const facts = await PropertyFact.findAll({ where: { property_id: propertyId, evidence_source_id: sources.map(source => source.id), is_current: true, verification_status: ['user_confirmed', 'evidence_verified'] } });
       const reviewed = new Set(facts.map(fact => fact.evidence_source_id));
+      reviewedSnapshot = { sources: sources.filter(source => reviewed.has(source.id)).map(source => ({ id: source.id, excerpt: source.excerpt, page: source.page_number })), factIds: facts.map(fact => fact.id) };
       findings = sources.filter(source => reviewed.has(source.id)).flatMap(source => extractFindings(source.excerpt, { ...citation, evidenceSourceId: source.id, pageNumber: source.page_number || undefined })).slice(0, 8);
     }
   }
@@ -118,6 +120,12 @@ async function answer(userId, options = {}) {
   // A selected identifier is never permission; recheck after reading evidence.
   const fresh = await access(userId, propertyId, document.id);
   if (fresh.document.text_content !== document.text_content || String(fresh.document.updated_at) !== String(document.updated_at)) throw new SurveyFindingError('The survey changed while it was being read. Please try again.', 409);
+  if (reviewedSnapshot && findings.length) {
+    const sources = await EvidenceSource.findAll({ where: { property_id: propertyId, property_document_id: link.id, user_document_id: document.id, source_type: 'user_document' } });
+    const facts = await PropertyFact.findAll({ where: { property_id: propertyId, evidence_source_id: reviewedSnapshot.sources.map(source => source.id), is_current: true, verification_status: ['user_confirmed', 'evidence_verified'] } });
+    const reviewed = new Set(facts.map(fact => fact.evidence_source_id));
+    if (reviewedSnapshot.sources.some(old => !sources.some(now => now.id === old.id && now.excerpt === old.excerpt && now.page_number === old.page && reviewed.has(now.id)))) throw new SurveyFindingError('The reviewed evidence changed. Please try again.', 409);
+  }
   if (findings.length) return { ...result, status: 'answered', message: 'These survey passages mention conditions or work and retain the survey’s qualifications. This is not a new diagnosis or a complete assessment.', findings };
   if (document.status === 'processing') return { ...result, status: 'processing', message: 'Your survey is still being processed. Try again when it is ready.' };
   return { ...result, status: 'unsupported', message: 'I could not establish supported findings from readable survey text or reviewed evidence. Upload a text-readable copy or review a passage from the survey.' };
