@@ -60,8 +60,10 @@ async function run(userId, propertyId, taskId, body, action) {
     let current = null, sourceError = null;
     try { current = await source(userId, propertyId, taskId, transaction); }
     catch (error) { if (!error.statusCode || error.statusCode >= 500) throw error; sourceError = error; }
+    const authorizedTask = await PropertyTask.findOne({ where: { id: taskId, property_id: propertyId, assigned_user_id: userId }, transaction, lock: transaction.LOCK.UPDATE });
+    const serviceReminder = authorizedTask?.source_type === 'system' && authorizedTask.source_model === 'HomeItem' && authorizedTask.task_type === 'service_due';
     const where = { property_id: propertyId, task_id: taskId, created_by_user_id: userId };
-    if (current) where.source_cycle = current.cycle || 'survey';
+    where.source_cycle = current?.cycle || (serviceReminder ? authorizedTask.metadata?.eventId || 'unavailable-service-cycle' : 'survey');
     let row = await QuoteRequest.findOne({ where, order: [['id', 'DESC']], transaction, lock: transaction.LOCK.UPDATE });
     if (action === 'read') {
       // Keep the saved draft visible even if its evidence is no longer available.

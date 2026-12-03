@@ -15,7 +15,7 @@ function harness(serviceHistory = false) {
   }
   const models = {
     PropertyPerson: { async findOne({ where }) { return where.property_id === state.propertyId && where.user_id === state.userId ? { permission_level: state.permission } : null; } },
-    PropertyTask: { async findOne({ where }) { return where.id === 3 && where.property_id === 1 && where.assigned_user_id === 2 ? { id: 3, source_id: 4, ...(serviceHistory ? { source_type: 'system', source_model: 'HomeItem', task_type: 'service_due' } : {}) } : null; } },
+    PropertyTask: { async findOne({ where }) { return where.id === 3 && where.property_id === 1 && where.assigned_user_id === 2 ? { id: 3, source_id: 4, ...(serviceHistory ? { source_type: 'system', source_model: 'HomeItem', task_type: 'service_due', metadata: { eventId: state.cycle } } : {}) } : null; } },
     EvidenceSource: { async findOne() { return { id: 4, user_document_id: 5, property_document_id: 6, page_number: 2, locator: { start: 0, end: 7, digest: 'a'.repeat(64) } }; } },
     PropertyDocument: { async findOne() { return state.available ? { id: 6 } : null; } },
   };
@@ -175,4 +175,11 @@ test('stale cycle token cannot approve or overwrite the next cycle at the same r
   await assert.rejects(run('approve', { revision: 1, sourceCycle: 'service-event-1' }), { statusCode: 409 });
   await assert.rejects(run('save', { ...draft, scope: 'Old tab', revision: 1, sourceCycle: 'service-event-1' }), { statusCode: 409 });
   assert.equal(state.requests[1].scope, draft.scope); assert.equal(state.requests[1].approved_revision, undefined);
+});
+
+test('unavailable new service cycle never restores a prior cycle recipient or dispatch', async () => {
+  const { run, state } = harness(true); await run('save', draft); await run('approve', { revision: 1 }); await run('dispatch', dispatch);
+  state.cycle = 'service-event-2'; state.available = false; const read = await run('read');
+  assert.equal(read.request, null); assert.equal(read.evidenceAvailable, false);
+  assert.equal(read.recipient_email, undefined); assert.equal(read.dispatches, undefined); assert.equal(read.evidence_snapshot, null);
 });
