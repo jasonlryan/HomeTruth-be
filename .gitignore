@@ -11,4 +11,4 @@ qdrant-local/
 .DS_Store
 
 # Dedicated local investor demo credentials and storage
-.investor-demo/
+.investor-demo
