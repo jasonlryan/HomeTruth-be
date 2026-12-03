@@ -19,7 +19,8 @@ function isManualRequest(message) {
 }
 
 function offerForStoredReply(chat) {
-  return chat.assistantReply === reply && isManualRequest(chat.userMessage)
+  return chat.assistantReply === reply && isAssistanceRequest(chat.userMessage, true)
     ? {actions: [{actionId}]} : {};
 }
-module.exports = { isManualRequest, reply, offerForStoredReply };
+const isAssistanceRequest = (message, scoped = false) => isManualRequest(message) || require('./applianceQuestionIntent').isApplianceQuestion(message, scoped);
+module.exports = { isManualRequest, isAssistanceRequest, reply, offerForStoredReply };

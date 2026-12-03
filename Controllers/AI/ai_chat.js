@@ -250,7 +250,7 @@ const chatController = {
       }
   
       // Parallelize unified retrieval, web search, and saved count fetch (if needed) for better performance
-      const offerManual = manualHandoffEnabled && manualHandoff.isManualRequest(userMessage);
+      const offerManual = manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage, Boolean(req.body.itemId && selectedPropertyId));
       const searchWeb = search_web === true && !offerManual;
       const parallelTasks = [
         offerManual ? UnifiedRetrievalService.actionContext(user_id, selectedPropertyId) :
@@ -770,7 +770,7 @@ const chatController = {
         });
       }
 
-      const assistantReply = manualHandoffEnabled && manualHandoff.isManualRequest(userMessage)
+      const assistantReply = manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage)
         ? manualHandoff.reply
         : await answerGuestQuestion(userMessage, currentSessionId);
 
