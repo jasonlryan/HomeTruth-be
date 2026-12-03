@@ -72,3 +72,14 @@ test('specialist snippets cannot answer without strict full-PDF verification',as
  let fallbackCalls=0;const f=fixture({resolve:async()=>null,fallback:async()=>{fallbackCalls++;return {candidate:{url:link.manualUrl},runId:1,candidateIndex:0};}});
  await assert.rejects(f.service.resolve(7,8,{question}),{statusCode:422});assert.equal(fallbackCalls,1);
 });
+
+test('PDF whitespace layout differences retain reviewed DB snapshot; source edits still invalidate',async()=>{
+ const f=fixture({parseSaved:async()=>({text:text.replace(/\n/g,' '),sections:[{title:'Detergent drawer',text,page:32}]})});
+ f.item.evidence=[{role:'manual',matchStatus:'user_confirmed',exactModel:true,hasText:true,status:'ready',documentId:4}];
+ assert.equal((await f.service.resolve(7,8,{question})).status,'ready');
+});
+test('revoked source access during asynchronous answer production blocks release',async()=>{
+ const f=fixture({answer:async()=>{f.items.get=async()=>{throw Object.assign(Error('Access revoked'),{statusCode:403});};return {statements:[{quote:'support'}]};}});
+ f.item.evidence=[{role:'manual',matchStatus:'user_confirmed',exactModel:true,hasText:true,status:'ready',documentId:4}];
+ await assert.rejects(f.service.resolve(7,8,{question}),{statusCode:403});
+});

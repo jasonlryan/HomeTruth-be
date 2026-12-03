@@ -158,7 +158,11 @@ const chatController = {
         propertyId,
         property_id
       } = req.body;
-      const selectedPropertyId = propertyId || property_id || null;
+      let selectedPropertyId = propertyId || property_id || null;
+      const handoffScope=manualHandoff.scopeForRequest(userMessage,selectedPropertyId,req.body.applianceContext);
+      const assistanceIntent=manualHandoffEnabled&&handoffScope.offered;
+      // Remembered appliance context never changes ordinary Ask's document scope.
+      if(assistanceIntent)selectedPropertyId=handoffScope.propertyId;
   
       // Validate required fields
       if (!user_id || !userMessage || typeof userMessage !== 'string') {
@@ -250,7 +254,7 @@ const chatController = {
       }
   
       // Parallelize unified retrieval, web search, and saved count fetch (if needed) for better performance
-      const offerManual = manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage, Boolean(req.body.itemId && selectedPropertyId));
+      const offerManual = assistanceIntent;
       const searchWeb = search_web === true && !offerManual;
       const parallelTasks = [
         offerManual ? UnifiedRetrievalService.actionContext(user_id, selectedPropertyId) :

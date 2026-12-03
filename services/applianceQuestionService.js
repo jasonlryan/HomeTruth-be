@@ -73,10 +73,11 @@ module.exports=function({items,resolve=resolveManual,fetchPdf=download,parse=par
     const base={question,itemId:item.id,itemVersion:version,name:item.record.name,identity};
     const evidence=item.evidence?.find(link=>link.role==='manual' && link.matchStatus==='user_confirmed' && link.exactModel && link.hasText && link.status==='ready');
     const documentId=evidence?.documentId || item.vaultManual?.documentId;
-    let source,saveManual=null;
+    let source,saveManual=null,reviewedText=null;
     if(documentId) {
       const doc=await items.document(user,documentId);
       if(!require('./itemSource').readable(doc)) throw new ItemError('The saved manual is no longer readable.',409);
+      reviewedText=doc.text_content;
       source={id:'vault:'+doc.id,kind:'vault',documentId:doc.id,title:doc.name,...(await parseSaved(doc,parse)),match:'exact_model_in_text',edition:doc.ai_analysis?.edition || null};
     } else {
       await items.permission(user,home,true);
@@ -98,16 +99,20 @@ module.exports=function({items,resolve=resolveManual,fetchPdf=download,parse=par
       if(!match)throw new ItemError('The specialist result did not provide verified exact-model operating instructions.',422);
       source={id:'official:'+identity.model,kind:'official',title:identity.brand+' operating manual',sourceUrl:link.sourceUrl,manualUrl:link.manualUrl,...parsed,match,edition:null,referenceSaveSupported:!specialist};
     }
+    const revalidate=async()=>{
     // Revalidate the principal, item version and private source after network/parse work.
-    const current=await items.get(user,home,item.id);
+      const current=await items.get(user,home,item.id);
     if(current.version!==version || current.record.identity.brand!==identity.brand || current.record.identity.model!==identity.model) throw new ItemError('The appliance changed. Ask again to use its current identity.',409);
     if(documentId) {
       const stillSelected=current.evidence?.some(link=>link.documentId===documentId&&link.matchStatus==='user_confirmed'&&link.exactModel&&link.hasText&&link.status==='ready') || current.vaultManual?.documentId===documentId;
       const checked=await items.document(user,documentId);
-      if(!stillSelected || !require('./itemSource').readable(checked) || checked.text_content!==source.text) throw new ItemError('The manual changed. Ask again to check the current evidence.',409);
+      if(!stillSelected || !require('./itemSource').readable(checked) || checked.text_content!==reviewedText) throw new ItemError('The manual changed. Ask again to check the current evidence.',409);
     } else await items.permission(user,home,true);
+    };
+    await revalidate();
     const {text,pages,sections,referenceSaveSupported,...citation}=source;
     const result=isManualRequest(question)?null:await answer(question,source);
+    await revalidate();
     return {...base,status:result?.statements.length===0?'unsupported':'ready',source:citation,answer:result,
       saveManual,saveReference:referenceSaveSupported&&!item.manufacturerManualLink?{manualUrl:source.manualUrl,itemVersion:version}:null,
       notice:source.match==='official_exact_product_family_manual'?'The exact official product page designates this family manual. The PDF labels the family, not the complete model; variant-specific settings remain unverified.':'Exact model verified in the readable manual. Latest edition unverified.'};

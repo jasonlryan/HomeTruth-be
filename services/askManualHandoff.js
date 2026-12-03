@@ -23,4 +23,9 @@ function offerForStoredReply(chat) {
     ? {actions: [{actionId}]} : {};
 }
 const isAssistanceRequest = (message, scoped = false) => isManualRequest(message) || require('./applianceQuestionIntent').isApplianceQuestion(message, scoped);
-module.exports = { isManualRequest, isAssistanceRequest, reply, offerForStoredReply };
+function scopeForRequest(message,propertyId,context) {
+  const scoped=Boolean(context?.homeId&&context?.itemId&&(!propertyId||String(propertyId)===String(context.homeId)));
+  const offered=isAssistanceRequest(message,scoped);
+  return {offered,propertyId:offered?(propertyId||context?.homeId||null):(propertyId||null)};
+}
+module.exports = { isManualRequest, isAssistanceRequest, scopeForRequest, reply, offerForStoredReply };
