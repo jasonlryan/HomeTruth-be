@@ -118,7 +118,7 @@ class UserDocumentVectorService {
      * @param {Object} metadata - Document metadata
      * @returns {Array} Array of vector IDs
      */
-    static async storeDocumentChunks(textContent, metadata) {
+    static async storeDocumentChunks(textContent, metadata, options = {}) {
         try {
             // Split text into chunks
             const chunks = TextSplitter.splitText(textContent, 500, 50);
@@ -132,7 +132,6 @@ class UserDocumentVectorService {
                     
                     // Generate unique ID for this chunk
                     const vectorId = uuidv4();
-                    vectorIds.push(vectorId);
 
                     // Store in Qdrant
                     await qdrantClient.upsert(env.qdrant.userDocumentsCollection, {
@@ -152,6 +151,8 @@ class UserDocumentVectorService {
                             }
                         }]
                     });
+                    // Count only writes acknowledged by Qdrant.
+                    vectorIds.push(vectorId);
 
                 } catch (chunkError) {
                     console.error(`Error processing chunk ${i}:`, chunkError);
@@ -159,7 +160,9 @@ class UserDocumentVectorService {
                 }
             }
 
-            return vectorIds;
+            return options.includeCoverage
+                ? { vectorIds, complete: chunks.length > 0 && vectorIds.length === chunks.length }
+                : vectorIds;
 
         } catch (error) {
             console.error('Error storing document chunks:', error);
