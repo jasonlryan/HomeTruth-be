@@ -1,3 +1,4 @@
+const surveyHandoff = require('./askSurveyHandoff');
 const {randomUUID} = require('node:crypto');
 const withGuestSession = require('./guestChatSessionLock');
 const {offerForStoredReply} = require('./askManualHandoff');
@@ -25,7 +26,8 @@ module.exports = async function claimGuestChat({db, ChatHistory, GuestChatSessio
     for (const row of rows) {
       // Guest context is untrusted. Derive a navigation-only offer from the
       // server's recognised handoff reply; never import home/item identifiers.
-      const action = offerForStoredReply({action: row.action?.actionId === 'find_appliance_manual' ? {actionId:'find_appliance_manual'} : row.action,
+      const action = row.action?.actionId === surveyHandoff.actionId && surveyHandoff.isSurveyRequest(row.user_message)
+        ? surveyHandoff.actionForRequest() : offerForStoredReply({action: row.action?.actionId === 'find_appliance_manual' ? {actionId:'find_appliance_manual'} : row.action,
         userMessage: row.user_message, assistantReply: row.assistant_reply}).actions?.[0];
       await ChatHistory.create({user_id: userId, conversation_id: conversationId,
         userMessage: row.user_message, assistantReply: row.assistant_reply,

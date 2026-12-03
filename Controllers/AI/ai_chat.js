@@ -1,3 +1,4 @@
+const surveyHandoff = require('../../services/askSurveyHandoff');
 const manualHandoff = require('../../services/askManualHandoff');
 const { chatPagination } = require('../../utils/chatPagination');
 const { reviewDocumentAnswer } = require('../../services/documentEvidenceReview');
@@ -253,6 +254,30 @@ const chatController = {
         }
       }
   
+      if (surveyHandoff.isSurveyRequest(userMessage)) {
+        // Private survey prompts never reach generic AI, embeddings or web search.
+        const result = await require('../../services/surveyFindingService').answer(user_id, {
+          propertyId: selectedPropertyId || req.body.surveyContext?.propertyId,
+          documentId: req.body.surveyContext?.documentId
+        });
+        if (result.status === 'answered' && surveyHandoff.isTopicalRequest(userMessage)) {
+          result.message = 'These are the survey findings I can verify. I cannot yet isolate an answer to that specific part of your question.';
+        }
+        const savedChat = await ChatHistory.create({user_id: parseInt(user_id),
+          conversation_id: currentConversationId, userMessage,
+          assistantReply: 'HomeTruth can check the survey findings for this home.', action: surveyHandoff.actionForRequest(result), is_saved});
+        const chatHistory = [...previousChats, savedChat].map(chat => ({id:chat.id,
+          userMessage:chat.userMessage, assistantReply:chat.assistantReply,
+          ...surveyHandoff.offerForStoredReply(chat),
+          ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))}));
+        return res.status(201).json({success:true, message:'Chat processed successfully', data:{
+          ...surveyHandoff.offerForStoredReply(savedChat), conversation_id:currentConversationId,
+          chatHistory, savedChat, is_saved, surveyResult:result,
+          remainingQuestions:Math.max(0, 5-messageCount), conversationEnded:messageCount+1>=6,
+          savedConversationsCount:savedConversationsCount+(is_saved&&!isConversationAlreadySaved?1:0),
+          maxSavedConversations:3}});
+      }
+
       // Parallelize unified retrieval, web search, and saved count fetch (if needed) for better performance
       const offerManual = assistanceIntent;
       const searchWeb = search_web === true && !offerManual;
@@ -423,6 +448,7 @@ const chatController = {
         id: chat.id,
         userMessage: chat.userMessage,
         assistantReply: chat.assistantReply,
+        ...surveyHandoff.offerForStoredReply(chat),
         ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
       }));
       // Add the newly saved message
@@ -430,6 +456,7 @@ const chatController = {
         id: savedChat.id,
         userMessage: savedChat.userMessage,
         assistantReply: savedChat.assistantReply,
+        ...surveyHandoff.offerForStoredReply(savedChat),
         ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat))
       });
   
@@ -437,7 +464,8 @@ const chatController = {
         success: true,
         message: 'Chat processed successfully',
         data: {
-          ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat)),
+          ...surveyHandoff.offerForStoredReply(savedChat),
+        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(savedChat)),
           conversation_id: currentConversationId,
           remainingQuestions: remainingQuestions,
           conversationEnded: isConversationEnded,
@@ -480,6 +508,10 @@ const chatController = {
     } catch (error) {
       console.error('Error processing chat message:', error);
       
+      if (error.name === 'SurveyFindingError') {
+        return res.status(error.statusCode || 400).json({success:false, message:error.message});
+      }
+
       if (error.name === 'SequelizeForeignKeyConstraintError') {
         return res.status(400).json({
           success: false,
@@ -653,7 +685,8 @@ const chatController = {
         }
         conversationGroups[convId].messages.push({
           ...(chat.toJSON ? chat.toJSON() : chat),
-          ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
+          ...surveyHandoff.offerForStoredReply(chat),
+        ...(manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
         });
         conversationGroups[convId].messageCount++;
         conversationGroups[convId].isComplete = conversationGroups[convId].messageCount >= 6;
@@ -799,7 +832,8 @@ const chatController = {
         });
       }
 
-      const assistantReply = manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage)
+      const surveyIntent = surveyHandoff.isSurveyRequest(userMessage);
+      const assistantReply = surveyIntent ? surveyHandoff.reply : manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage)
         ? manualHandoff.reply
         : await answerGuestQuestion(userMessage, currentSessionId);
 
@@ -811,7 +845,7 @@ const chatController = {
           const count = await GuestChatSession.count({where:{session_id:currentSessionId}, transaction});
           if (count >= 5) throw Object.assign(new Error('Please log in or register to continue chatting.'), {statusCode:400});
           await GuestChatSession.create({session_id:currentSessionId, user_message:userMessage, assistant_reply:assistantReply,
-            action: manualHandoffEnabled && manualHandoff.isManualRequest(userMessage) ? manualHandoff.actionForRequest(null, null) : null}, {transaction});
+            action: surveyIntent ? surveyHandoff.actionForRequest() : manualHandoffEnabled && manualHandoff.isManualRequest(userMessage) ? manualHandoff.actionForRequest(null, null) : null}, {transaction});
           return count + 1;
         });
 
@@ -822,6 +856,7 @@ const chatController = {
         message: 'Chat processed successfully',
         data: {
           ...(manualHandoffEnabled && manualHandoff.offerForStoredReply({userMessage, assistantReply})),
+          ...(surveyIntent ? {actions:[surveyHandoff.actionForRequest()]} : {}),
           reply: assistantReply,
           session_id: currentSessionId,
           messageCount: newMessageCount,
