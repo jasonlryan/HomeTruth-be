@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
 const { UserDocument } = require('../models');
+const database = require('../config/database');
 const UserDocumentAnalysisService = require('../services/userDocumentAnalysisService');
 const UserDocumentVectorService = require('../services/userDocumentVectorService');
 const PropertyDocumentService = require('../services/propertyDocumentService');
@@ -92,6 +93,10 @@ class UserDocumentController {
             const documents = [];
 
             for (const file of req.files) {
+                let transaction;
+                let userDocument;
+                let commitStarted = false;
+                let storageCommitted = false;
                 try {
                     // Process file to extract text
                     const textContent = await DocumentProcessor.processFile(file.path, file.originalname);
@@ -103,8 +108,9 @@ class UserDocumentController {
                         path.extname(file.originalname).toLowerCase()
                     );
 
-                    // Create userDocument record
-                    const userDocument = await UserDocument.create({
+                    // Commit the owned document and requested home link together.
+                    transaction = await database.transaction();
+                    userDocument = await UserDocument.create({
                         user_id: req.user.id,
                         name: file.originalname,
                         doc_type: analysis.doc_type,
@@ -118,42 +124,72 @@ class UserDocumentController {
                         file_size: file.size,
                         text_content: textContent,
                         ai_analysis: analysis.ai_analysis,
-                        processed_at: new Date()
-                    });
-
-                    // Store document chunks in vector database
-                    const vectorIds = await UserDocumentVectorService.storeDocumentChunks(
-                        textContent,
-                        {
-                            document_id: userDocument.id,
-                            user_id: req.user.id,
-                            filename: file.originalname,
-                            doc_type: analysis.doc_type,
-                            category: analysis.category,
-                            tags: analysis.tags,
-                            ...(normalizedPropertyId
-                                ? {
-                                    property_id: normalizedPropertyId,
-                                    property_ids: [normalizedPropertyId]
-                                }
-                                : {})
-                        }
-                    );
-
-                    // Update document with vector IDs
-                    await userDocument.update({
-                        chunks_count: vectorIds.length,
-                        vector_ids: vectorIds
-                    });
+                        processed_at: new Date(),
+                        chunks_count: 0,
+                        vector_ids: []
+                    }, { transaction });
 
                     let propertyLink = null;
                     if (normalizedPropertyId) {
                         propertyLink = await PropertyDocumentService.linkUserDocumentToProperty(
-                            req.user.id,
-                            normalizedPropertyId,
-                            userDocument.id,
-                            propertyLinkPayload
+                            req.user.id, normalizedPropertyId, userDocument.id,
+                            propertyLinkPayload, { transaction }
                         );
+                    }
+
+                    // Release the SQL connection before embedding or vector network calls.
+                    commitStarted = true;
+                    await transaction.commit();
+                    storageCommitted = true;
+
+                    // Search is optional: the owned file and requested link are already saved.
+                    let vectorIds = [];
+                    let indexComplete = false;
+                    try {
+                        const assertCurrentAccess = async () => {
+                            const current = await UserDocument.findOne({
+                                where: { id: userDocument.id, user_id: req.user.id, is_active: true }
+                            });
+                            if (!current) throw new Error('Document is no longer active');
+                            if (normalizedPropertyId) {
+                                await PropertyDocumentService.assertCanLinkToProperty(
+                                    req.user.id, normalizedPropertyId, propertyLinkPayload
+                                );
+                            }
+                        };
+                        await assertCurrentAccess();
+                        const indexed = await UserDocumentVectorService.storeDocumentChunks(
+                            textContent,
+                            {
+                                document_id: userDocument.id,
+                                user_id: req.user.id,
+                                filename: file.originalname,
+                                doc_type: analysis.doc_type,
+                                category: analysis.category,
+                                tags: analysis.tags,
+                                ...(normalizedPropertyId
+                                    ? {
+                                        property_id: normalizedPropertyId,
+                                        property_ids: [normalizedPropertyId]
+                                    }
+                                    : {})
+                            },
+                            { includeCoverage: true }
+                        );
+                        vectorIds = indexed.vectorIds;
+                        indexComplete = indexed.complete;
+                        await assertCurrentAccess();
+                        await userDocument.update({
+                            chunks_count: vectorIds.length,
+                            vector_ids: vectorIds
+                        });
+                    } catch (indexError) {
+                        // The saved file is still useful when search indexing is unavailable.
+                        console.error('Document indexing unavailable:', indexError);
+                        try { await UserDocumentVectorService.deleteDocumentChunks(userDocument.id, req.user.id); }
+                        catch (cleanupError) { console.error('Document vector cleanup failed:', cleanupError); }
+                        vectorIds = [];
+                        indexComplete = false;
                     }
 
                     documents.push({
@@ -167,7 +203,9 @@ class UserDocumentController {
                         expiry_date: userDocument.expiry_date,
                         file_type: userDocument.file_type,
                         file_size: userDocument.file_size,
-                        chunks_count: userDocument.chunks_count,
+                        chunks_count: vectorIds.length,
+                        search_index_available: vectorIds.length > 0,
+                        search_index_complete: indexComplete,
                         processed_at: userDocument.processed_at,
                         property_link: propertyLink
                     });
@@ -175,28 +213,41 @@ class UserDocumentController {
                     results.push({
                         filename: file.originalname,
                         status: 'success',
-                        chunks_created: vectorIds.length
+                        chunks_created: vectorIds.length,
+                        search_index_available: vectorIds.length > 0,
+                        search_index_complete: indexComplete
                     });
 
                 } catch (fileError) {
                     console.error(`Error processing file ${file.originalname}:`, fileError);
                     
-                    // Clean up file if it exists
-                    if (fs.existsSync(file.path)) {
-                        fs.unlinkSync(file.path);
+                    // A lost commit acknowledgement can hide a successful commit.
+                    // Preserve artifacts rather than corrupting a potentially saved record.
+                    if (!commitStarted && transaction && !transaction.finished) {
+                        try { await transaction.rollback(); }
+                        catch (rollbackError) { console.error('Document rollback failed:', rollbackError); }
+                    }
+                    // Clean up only this failed file; successful batch entries remain usable.
+                    if (!commitStarted) {
+                        try { if (fs.existsSync(file.path)) fs.unlinkSync(file.path); }
+                        catch (cleanupError) { console.error('Document file cleanup failed:', cleanupError); }
                     }
 
                     results.push({
                         filename: file.originalname,
                         status: 'error',
-                        error: fileError.message
+                        error: commitStarted && !storageCommitted
+                            ? 'Upload outcome could not be confirmed. Refresh your documents before retrying.'
+                            : fileError.message
                     });
                 }
             }
 
-            res.json({
-                success: true,
-                message: `Successfully processed ${documents.length} document(s)`,
+            res.status(documents.length ? 200 : 422).json({
+                success: documents.length > 0,
+                message: documents.length
+                    ? `Successfully processed ${documents.length} document(s)`
+                    : 'No documents were processed successfully',
                 data: {
                     documents: documents,
                     results: results

@@ -116,9 +116,10 @@ class UserDocumentVectorService {
      * Store document chunks in vector database
      * @param {string} textContent - Document text content
      * @param {Object} metadata - Document metadata
-     * @returns {Array} Array of vector IDs
+     * @param {Object} options Set includeCoverage to return IDs plus complete coverage.
+     * @returns {Array|Object} Acknowledged vector IDs, or {vectorIds, complete}.
      */
-    static async storeDocumentChunks(textContent, metadata) {
+    static async storeDocumentChunks(textContent, metadata, options = {}) {
         try {
             // Split text into chunks
             const chunks = TextSplitter.splitText(textContent, 500, 50);
@@ -132,7 +133,6 @@ class UserDocumentVectorService {
                     
                     // Generate unique ID for this chunk
                     const vectorId = uuidv4();
-                    vectorIds.push(vectorId);
 
                     // Store in Qdrant
                     await qdrantClient.upsert(env.qdrant.userDocumentsCollection, {
@@ -152,6 +152,8 @@ class UserDocumentVectorService {
                             }
                         }]
                     });
+                    // Count only writes acknowledged by Qdrant.
+                    vectorIds.push(vectorId);
 
                 } catch (chunkError) {
                     console.error(`Error processing chunk ${i}:`, chunkError);
@@ -159,7 +161,9 @@ class UserDocumentVectorService {
                 }
             }
 
-            return vectorIds;
+            return options.includeCoverage
+                ? { vectorIds, complete: chunks.length > 0 && vectorIds.length === chunks.length }
+                : vectorIds;
 
         } catch (error) {
             console.error('Error storing document chunks:', error);
@@ -360,7 +364,37 @@ class UserDocumentVectorService {
                 }
             );
 
-            return this.formatSearchResults(searchResult);
+            // Vector payloads can outlive rollback, deletion or failed cleanup. SQL owns access.
+            const { UserDocument } = require('../models');
+            const candidates = this.formatSearchResults(searchResult);
+            if (!candidates.length) return [];
+            const documents = await UserDocument.findAll({
+                where: {
+                    id: [...new Set(candidates.map(result => result.metadata.document_id))],
+                    user_id: this.normalizePositiveInteger(userId, 'userId'),
+                    is_active: true
+                },
+                attributes: ['id', 'vector_ids']
+            });
+            let allowed = new Map(documents.map(document => [Number(document.id), document]));
+            const propertyId = filters.accessPropertyId || filters.propertyId || filters.property_id;
+            if (propertyId) {
+                const PropertyDocumentService = require('./propertyDocumentService');
+                const linkedIds = new Set(await PropertyDocumentService.listAccessibleDocumentIds(
+                    userId, propertyId, [...allowed.keys()]
+                ));
+                allowed = new Map([...allowed].filter(([id]) => linkedIds.has(id)));
+            }
+            return candidates.filter(result => {
+                const document = allowed.get(Number(result.metadata.document_id));
+                // Only chunks recorded after indexing are usable; failed metadata writes stay hidden.
+                if (!document) return false;
+                let ids = document.vector_ids;
+                if (typeof ids === 'string') {
+                    try { ids = JSON.parse(ids); } catch { return false; }
+                }
+                return Array.isArray(ids) && ids.some(id => String(id) === String(result.id));
+            });
 
         } catch (error) {
             console.error('Error searching user documents by embedding:', error);

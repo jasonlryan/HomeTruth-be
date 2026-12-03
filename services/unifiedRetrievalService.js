@@ -129,7 +129,7 @@ class UnifiedRetrievalService {
     const errors = [];
 
     const userDocumentFilters = normalizedPropertyId
-      ? { documentIds: propertyContext.linkedUserDocumentIds }
+      ? { documentIds: propertyContext.linkedUserDocumentIds, accessPropertyId: normalizedPropertyId }
       : {};
 
     const [uploadedUserDocuments, homeTruthGuidance] = await Promise.all([

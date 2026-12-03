@@ -186,6 +186,22 @@ class PropertyDocumentService {
     return this.listLinkedDocumentsForProperty(normalizedPropertyId, options);
   }
 
+  // Recheck read permission while selecting only candidate links for vector retrieval.
+  static async listAccessibleDocumentIds(userId, propertyId, documentIds) {
+    const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
+    await requirePropertyPermission(userId, normalizedPropertyId, READ_PERMISSION_LEVELS);
+    if (!documentIds.length) return [];
+    const links = await PropertyDocument.findAll({
+      where: {
+        property_id: normalizedPropertyId,
+        user_document_id: documentIds,
+        is_active: true,
+      },
+      attributes: ["user_document_id"],
+    });
+    return links.map(link => Number(link.user_document_id));
+  }
+
   static async linkUserDocumentToProperty(
     userId,
     propertyId,
