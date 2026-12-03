@@ -27,7 +27,10 @@ async function main() {
     await q.createTable('users',{id:{type:DataTypes.INTEGER,primaryKey:true}});
     await q.bulkInsert('users',[{id:1},{id:2}]);
     await ChatHistory.sync(); await GuestChatSession.sync();
+    await q.removeColumn('guest_chat_sessions','action');
+    await q.bulkInsert('guest_chat_sessions',[{session_id:'pre-migration',user_message:'Find my washer manual',assistant_reply:reply,createdAt:new Date(),updatedAt:new Date()}]);
     await migration.up(q,Sequelize);
+    assert.equal((await GuestChatSession.findOne({where:{session_id:'pre-migration'}})).action,null);
     const dependencies = {db,ChatHistory,GuestChatSession,Claim};
     const run = (sessionId,userId=1,deps=dependencies) => claim(deps,{sessionId,userId});
     const guest = async (sessionId,question='Find my washer manual',answer=reply) => GuestChatSession.create({session_id:sessionId,user_message:question,assistant_reply:answer});
@@ -101,6 +104,8 @@ async function main() {
     assert.equal(await GuestChatSession.count({where:{session_id:'append-race'}}),0);
     // Legacy null actions still rehydrate without inventing a home or item.
     assert.deepEqual(offerForStoredReply({action:null,userMessage:'Find my washer manual',assistantReply:reply}),{actions:[{actionId:'find_appliance_manual'}]});
+    const migratedLegacy = await run('pre-migration');
+    assert.deepEqual((await ChatHistory.findOne({where:{conversation_id:migratedLegacy.conversation_id}})).action,{actionId:'find_appliance_manual'});
     await migration.down(q); await migration.up(q,Sequelize);
     assert.equal(await Claim.count(),0);
     assert.equal((await ordinary.reload()).is_saved,true);
