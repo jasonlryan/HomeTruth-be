@@ -203,6 +203,7 @@ test('SQL property recheck supports later-linked global uploads and fails closed
 test('unified property retrieval passes live SQL scope without demanding a property vector tag', async () => {
   let received;
   const service = load('services/unifiedRetrievalService.js', {
+    './propertyContextSourceAccess': {},
     sequelize: { Op: {} }, '../models': {}, './vectorStore': {},
     './openaiEmbeddingService': { generateEmbedding: async () => [1] },
     './userDocumentVectorService': { searchUserDocumentsByEmbedding: async (_, userId, filters) => {
