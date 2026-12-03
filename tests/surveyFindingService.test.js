@@ -83,3 +83,22 @@ test('rejects evidence changed during the final access recheck',async()=>{
  f.models.UserDocument.findOne=async()=>({...f.doc,text_content:++reads===1?f.doc.text_content:'Changed survey'});
  await assert.rejects(f.service.answer(1,{propertyId:2,documentId:9}),e=>e.statusCode===409&&e.name==='SurveyFindingError');
 });
+
+test('processing wins over partial readable findings',async()=>{
+ const f=fixture(); f.doc.status='processing';
+ const result=await f.service.answer(1,{propertyId:2});
+ assert.equal(result.status,'processing'); assert.equal(result.findings,undefined);
+});
+test('explicit survey upload role recognises pending text but rejects readable nonsurvey',async()=>{
+ const f=fixture({PropertyDocument:{findAll:async()=>[{id:4,user_document_id:9,document_role:'survey'}],findOne:async()=>({id:4,document_role:'survey'})}});
+ f.doc.name='upload.pdf'; f.doc.doc_type=null; f.doc.text_content=''; f.doc.status='processing';
+ assert.equal((await f.service.answer(1,{propertyId:2})).status,'processing');
+ f.doc.text_content='Operating guide: this is an ordinary appliance manual.';
+ assert.equal((await f.service.answer(1,{propertyId:2})).status,'missing_survey');
+});
+test('read only missing survey response does not instruct user to upload',async()=>{
+ const f=fixture({PropertyPerson:{findOne:async()=>({permission_level:'read'})},UserDocument:{findAll:async()=>[]}});
+ const result=await f.service.answer(1,{propertyId:2});
+ assert.equal(result.status,'missing_survey'); assert.equal(result.canUpload,false);
+ assert.ok(!result.message.startsWith('Upload'));
+});

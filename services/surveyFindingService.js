@@ -14,7 +14,7 @@ function isSurvey(document, link) {
   if (text.trim() && !/\b(survey|homebuyer|surveyor|inspection limit|condition rating)\b/i.test(text.slice(0, 6000))) return false;
   if (/\b(invoice number|invoice total|quotation number|amount due|payment terms)\b/i.test(text.slice(0, 3000))) return false;
   const excluded = /\b(invoice|quotation|quote|receipt|certificate|valuation|insurance|manual)\b/i;
-  return !excluded.test(type) && (/\b(building survey|structural survey|homebuyer(?:'s)? report|home survey|condition survey|survey report|rics survey)\b/i.test(type) || (/^survey$/i.test(link.document_role || '') && /\b(survey|surveyor|homebuyer)\b/i.test(text.slice(0, 6000))) || (!excluded.test(document.name) && /\b(survey|homebuyer)\b/i.test(document.name)));
+  return !excluded.test(type) && ((document.status === 'processing' && !text.trim() && /^survey$/i.test(link.document_role || '')) || /\b(building survey|structural survey|homebuyer(?:'s)? report|home survey|condition survey|survey report|rics survey)\b/i.test(type) || (/^survey$/i.test(link.document_role || '') && /\b(survey|surveyor|homebuyer)\b/i.test(text.slice(0, 6000))) || (!excluded.test(document.name) && /\b(survey|homebuyer)\b/i.test(document.name)));
 }
 // Quote source observations with adjacent qualifications. Never
 // infer a diagnosis or recommendation from keywords or unreviewed AI metadata.
@@ -87,13 +87,18 @@ async function answer(userId, options = {}) {
     if (!surveys.length) {
       const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });
       if (!relationship) throw new SurveyFindingError('Home unavailable.', 404);
-      return { status: 'missing_survey', propertyId, canUpload: ['contribute', 'manage', 'admin'].includes(relationship.permission_level), message: 'Upload the survey for this home and I can read what it flagged.' };
+      const canUpload = ['contribute', 'manage', 'admin'].includes(relationship.permission_level);
+      return { status: 'missing_survey', propertyId, canUpload, message: canUpload ? 'Upload the survey for this home and I can read what it flagged.' : 'No survey is available for this home. Ask someone with permission to add its survey.' };
     }
     if (surveys.length > 1) return { status: 'choose_document', propertyId, message: 'Which survey should I read?', choices: surveys.map(({ document }) => ({ id: document.id, label: document.name })) };
     selected = surveys[0];
   }
   const { document, link } = selected;
   const result = { propertyId, documentId: document.id };
+  if (document.status === 'processing') {
+    await access(userId, propertyId, document.id);
+    return { ...result, status: 'processing', message: 'Your survey is still being processed. Try again when it is ready.' };
+  }
   const citation = { documentId: document.id, documentName: document.name };
   let reviewedSnapshot = null;
   let findings = extractFindings(document.text_content, citation);
