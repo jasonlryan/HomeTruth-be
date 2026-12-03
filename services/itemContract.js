@@ -23,6 +23,27 @@ const identity = Joi.object({
   source: text(2000),
   method: Joi.string().valid('manual', 'photo', 'text', 'document', 'code', 'online').required()
 });
+const historyEvent = Joi.object({
+  eventId: Joi.string().guid(),
+  visitId: Joi.string().guid(),
+  previousEventId: Joi.string().guid(),
+  status: Joi.string().valid('proposed', 'confirmed', 'completed', 'cancelled'),
+  scheduledDate: date,
+  sourceKind: Joi.string().valid('owner_declaration', 'document', 'quote'),
+  source: text(2000),
+  evidenceId: Joi.number().integer().positive(),
+  confirmation: text(2000),
+  outcome: text(2000),
+  recordedAt: Joi.string().isoDate(),
+  recordedBy: Joi.number().integer().positive(),
+  date,
+  type: Joi.string().valid('installation', 'service', 'repair', 'care').required(),
+  description: Joi.string().trim().min(1).max(2000).required(),
+  provider: text(180),
+  cost: amount.allow(null),
+  nextDateSource: text(2000),
+  nextDate: date
+});
 const record = Joi.object({
   name: Joi.string().trim().min(1).max(180).required(),
   category: Joi.string().valid('appliance', 'device', 'system', 'other').required(),
@@ -46,14 +67,7 @@ const record = Joi.object({
     current: amount.allow(null),
     replacement: amount.allow(null)
   }),
-  history: Joi.array().max(200).items(Joi.object({
-    date: date.invalid(null, '').required(),
-    type: Joi.string().valid('installation', 'service', 'repair', 'care').required(),
-    description: Joi.string().trim().min(1).max(2000).required(),
-    provider: text(180),
-    cost: amount.allow(null),
-    nextDate: date
-  })),
+  history: Joi.array().max(200).items(historyEvent),
   notes: text(4000)
 });
 function validate(schema, value) {
@@ -73,6 +87,7 @@ const writeLevels = new Set(['manage', 'admin']);
 module.exports = {
   ItemError,
   record,
+  historyEvent,
   identity,
   validate,
   id,

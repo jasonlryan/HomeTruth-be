@@ -5,9 +5,9 @@ const { containsModel, domainsFor, officialURL, isOperatingManual } = require('.
 const { readable } = require('./itemSource');
 const { ItemError, record, validate, id, readLevels, writeLevels } = require('./itemContract');
 // Injectable dependencies keep permission/persistence tests independent of application startup.
-module.exports = function createHomeItemService({ Item, Evidence, Person, Document, PropertyDocument, db, resolveManufacturerManual = resolveManual }) {
-  const permission = async (user, home, write = false) => {
-    const relation = await Person.findOne({ where: { user_id: id(user), property_id: id(home), relationship_status: 'active' } });
+module.exports = function createHomeItemService({ Item, Evidence, Person, Document, PropertyDocument, Task, db, resolveManufacturerManual = resolveManual }) {
+  const permission = async (user, home, write = false, options = {}) => {
+    const relation = await Person.findOne({ where: { user_id: id(user), property_id: id(home), relationship_status: 'active' }, ...options });
     if (!relation) throw new ItemError('Home record not found', 404);
     if (!(write ? writeLevels : readLevels).has(relation.permission_level)) throw new ItemError('Permission required for this home', 403);
   };
@@ -101,11 +101,13 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
             verifiedDate: exactModel ? doc.ai_analysis?.retrievedAt || null : null });
         }
       }
-      return { ...response(item), evidence, vaultManual: await vaultMatch(user, home, item, evidence) };
+      const reminder = Task && await Task.findOne({ where: { property_id: id(home), source_model: 'HomeItem', source_id: item.id, generation_key: `item:${home}:${item.id}:service_due` } });
+      return { ...response(item), evidence, vaultManual: await vaultMatch(user, home, item, evidence), serviceReminder: reminder ? { id: reminder.id, status: reminder.status, dueDate: reminder.due_date, basis: reminder.metadata } : null };
     },
     async create(user, home, payload) {
       await permission(user, home, true);
       validate(Joi.object({ requestKey: Joi.string().guid().required(), record: record.required() }).required(), payload);
+      if (payload.record.history?.some(event => event.eventId || event.visitId || event.status)) throw new ItemError('Save the item first, then record its visits.');
       const [row] = await Item.findOrCreate({ where: { property_id: id(home), request_key: payload.requestKey }, defaults: { created_by_user_id: id(user), record: payload.record, version: 1, archived: false } });
       return response(row);
     },
@@ -114,6 +116,7 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
       validate(Joi.object({ version: Joi.number().integer().min(1).required(), record, archived: Joi.boolean() }).or('record','archived').required(), payload);
       const changes = { version: payload.version + 1 };
       if (payload.record) {
+        if (!require('node:util').isDeepStrictEqual(payload.record.history || [], current.record.history || [])) throw new ItemError('Use the visit action to append history; existing evidence must be preserved.');
         const link = registeredLink({ ...payload.record, manufacturerManualLink: registeredLink(current.record) });
         changes.record = link ? { ...payload.record, manufacturerManualLink: link } : payload.record;
       }
