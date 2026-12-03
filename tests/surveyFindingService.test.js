@@ -10,8 +10,8 @@ function fixture(overrides = {}) {
     findOne: async query => { calls.push([name, query]); return name === 'UserDocument' ? doc : { id: name === 'PropertyDocument' ? 4 : 2, property_id: 2 }; },
     findAll: async query => { calls.push([name, query]); return name === 'PropertyPerson' ? [{ property_id: 2 }] : name === 'Property' ? [{ id: 2 }] : name === 'PropertyDocument' ? [{ id: 4, property_id: 2, user_document_id: 9 }] : name === 'UserDocument' ? [doc] : []; }
   };
-  for (const [name, methods] of Object.entries(overrides)) Object.assign(models[name], methods);
-  const sandbox = { module: { exports: {} }, require: name => { assert.equal(name, '../models'); return models; } };
+  for (const [name, methods] of Object.entries(overrides)) if (models[name]) Object.assign(models[name], methods);
+  const sandbox = { module: { exports: {} }, require: name => { if (name === './surveyPassageService') return overrides.passage; assert.equal(name, '../models'); return models; } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../services/surveyFindingService'), 'utf8'), sandbox);
   return { service: sandbox.module.exports, calls, doc, models };
 }
@@ -101,4 +101,43 @@ test('read only missing survey response does not instruct user to upload',async(
  const result=await f.service.answer(1,{propertyId:2});
  assert.equal(result.status,'missing_survey'); assert.equal(result.canUpload,false);
  assert.ok(!result.message.startsWith('Upload'));
+});
+
+test('roof question excludes unrelated observed defects and supports explicit limitation',async()=>{
+ const f=fixture();
+ f.doc.text_content='Building survey\nThe front boundary wall has a visible crack.\nThe roof was not inspected.';
+ const result=await f.service.answer(1,{propertyId:2,question:'What did my survey say about the roof?'});
+ assert.equal(result.status,'answered');
+ assert.equal(result.findings[0].text,'The roof was not inspected.');
+ assert.equal(result.findings[0].passage,undefined);
+ f.doc.text_content='Building survey\nThe front boundary wall has a visible crack.';
+ assert.equal((await f.service.answer(1,{propertyId:2,topic:'roof'})).status,'unsupported');
+});
+test('roof quote carries caveats with precise verified page-two locator and contributor eligibility',async()=>{
+ const text='The roof has cracked slates.\nInspection limit\nThe roof void was not accessible.\nRecommended follow-up\nA roofer inspection is recommended.';
+ const f=fixture({passage:{getPages:async()=>[{pageNumber:2,text,digest:'a'.repeat(64)}]},PropertyPerson:{findOne:async()=>({permission_level:'contribute'})}});
+ f.doc.file_type='.pdf'; f.doc.file_path='/fixture.pdf';
+ f.doc.text_content='Building survey\nThe wall has a visible crack.';
+ const result=await f.service.answer(1,{propertyId:2,topic:'roof'});
+ assert.equal(result.findings[0].text,text);
+ const passage=result.findings[0].passage;
+ assert.equal(passage.propertyDocumentId,4); assert.equal(passage.pageNumber,2);
+ assert.equal(text.slice(passage.start,passage.end),text); assert.equal(passage.digest,'a'.repeat(64));
+ assert.equal(result.canFollowUp,true);
+});
+test('unverified reviewed excerpt has no actionable passage and other topics stay unsupported',async()=>{
+ const f=fixture({EvidenceSource:{findAll:async()=>[{id:7,excerpt:'The roof has a visible crack.',page_number:3}]},PropertyFact:{findAll:async()=>[{evidence_source_id:7}]}});
+ f.doc.text_content='';
+ const result=await f.service.answer(1,{propertyId:2,topic:'roof'});
+ assert.equal(result.status,'answered'); assert.equal(result.findings[0].passage,undefined);
+ assert.equal((await f.service.answer(1,{propertyId:2,topic:'unsupported'})).status,'unsupported');
+});
+
+test('roof evidence includes slipped tiles, good condition, and scope limits but excludes bathroom tiles',()=>{
+ const {service}=fixture();
+ const roof='Two slipped roof tiles were visible on the rear slope.\nThe roof void was inaccessible. The underlay condition could not be established.';
+ assert.equal(service.extractFindings(roof,{},'roof')[0].text,roof);
+ assert.equal(service.extractFindings('The roof covering was in good condition.',{},'roof')[0].text,'The roof covering was in good condition.');
+ assert.equal(service.extractFindings('The bathroom tiles were cracked.',{},'roof').length,0);
+ assert.equal(service.extractFindings('Roof coverings\nTwo slipped tiles were visible.',{},'roof')[0].text,'Two slipped tiles were visible.');
 });

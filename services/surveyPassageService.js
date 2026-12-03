@@ -15,7 +15,8 @@ const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
 
 function normalizeSelection(value) {
   if (value == null) return null;
-  const { documentId, pageNumber, start, end, digest } = value;
+  const { documentId, propertyDocumentId, pageNumber, start, end, digest } = value;
+  if (propertyDocumentId != null && !positiveInteger(propertyDocumentId)) throw new SurveyPassageError("Invalid property document association.");
   if (
     !positiveInteger(documentId) || !positiveInteger(pageNumber) ||
     !Number.isSafeInteger(start) || start < 0 ||
@@ -24,7 +25,7 @@ function normalizeSelection(value) {
   ) {
     throw new SurveyPassageError("Select up to 2,000 characters from one PDF page.");
   }
-  return { documentId, pageNumber, start, end, digest };
+  return { documentId, pageNumber, start, end, digest, ...(propertyDocumentId != null ? { propertyDocumentId } : {}) };
 }
 
 async function getPage(userId, documentId, pageNumber, options = {}) {
@@ -50,15 +51,24 @@ async function getPage(userId, documentId, pageNumber, options = {}) {
     pageCount = Math.min(pdfDocument.numPages, 500);
     if (pageNumber > pageCount) throw new SurveyPassageError("That page is unavailable.", 404);
 
-    const page = await pdfDocument.getPage(pageNumber);
-    const content = await page.getTextContent();
-    let line;
-    for (const item of content.items) {
-      const nextLine = item.transform[5];
-      if (line !== undefined && line !== nextLine) text += "\n";
-      text += item.str;
-      line = nextLine;
+    const pages = [];
+    const lastPage = options.scanLimit ? Math.min(pageCount, options.scanLimit) : pageNumber;
+    for (let n = pageNumber; n <= lastPage; n++) {
+      text = '';
+      const page = await pdfDocument.getPage(n);
+      const content = await page.getTextContent();
+      let line;
+      for (const item of content.items) {
+        const nextLine = item.transform[5];
+        if (line !== undefined && line !== nextLine) text += "\n";
+        text += item.str;
+        line = nextLine;
+        if (text.length > 200000) throw new SurveyPassageError("The PDF page is too large to read.", 422);
+      }
+      text = text.replace(/\r\n?/g, "\n").trim();
+      pages.push({pageNumber:n,pageCount,text,digest:createHash("sha256").update(text).digest("hex")});
     }
+    if (options.scanLimit) return pages;
   } catch (error) {
     if (error instanceof SurveyPassageError) throw error;
     throw new SurveyPassageError("The PDF page could not be read.", 422);
@@ -85,6 +95,7 @@ async function findActiveLink(propertyId, documentId, options = {}) {
   return PropertyDocument.findOne({
     where: { property_id: propertyId, user_document_id: documentId, is_active: true },
     transaction: options.transaction,
+    lock: options.lock,
   });
 }
 
@@ -92,10 +103,15 @@ async function selectionMatchesSource(sourceId, selection, transaction) {
   if (!sourceId || !selection) return !sourceId && !selection;
   const source = await EvidenceSource.findByPk(sourceId, { transaction });
   return source?.user_document_id === selection.documentId &&
+    (!selection.propertyDocumentId || source.property_document_id === selection.propertyDocumentId) &&
     source.page_number === selection.pageNumber &&
     source.locator?.start === selection.start &&
     source.locator?.end === selection.end &&
     source.locator?.digest === selection.digest;
 }
 
-module.exports = { SurveyPassageError, normalizeSelection, getPage, selectionMatchesPage, selectionMatchesSource, findActiveLink };
+async function getPages(userId, documentId, limit = 40) {
+  return getPage(userId, documentId, 1, {scanLimit: Math.min(40, Math.max(1, limit))});
+}
+
+module.exports = { getPages, SurveyPassageError, normalizeSelection, getPage, selectionMatchesPage, selectionMatchesSource, findActiveLink };

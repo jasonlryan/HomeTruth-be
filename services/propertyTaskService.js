@@ -545,6 +545,14 @@ class PropertyTaskService {
         { transaction, lock: transaction.LOCK.UPDATE }
       );
 
+      let verifiedPage = null;
+      if (selection?.propertyDocumentId) {
+        const link = await survey.findActiveLink(normalizedPropertyId, selection.documentId, {transaction, lock: transaction.LOCK.UPDATE});
+        if (!link || link.id !== selection.propertyDocumentId) throw new PropertyTaskError("The survey is no longer linked to this home.", 409);
+        const page = verifiedPage = await survey.getPage(userId, selection.documentId, selection.pageNumber, {transaction});
+        if (!survey.selectionMatchesPage(page, selection)) throw new PropertyTaskError("The selected passage changed.", 409);
+      }
+
       // The relationship lock serializes retries by this user for this home.
       const generationKey = `manual:${normalizedPropertyId}:${userId}:${requestId}`;
       const existing = await PropertyTask.findOne({
@@ -562,7 +570,7 @@ class PropertyTaskService {
       let sourceId = null;
       if (selection) {
         const { documentId, pageNumber, start, end, digest } = selection;
-        const page = await survey.getPage(userId, documentId, pageNumber, { transaction });
+        const page = verifiedPage || await survey.getPage(userId, documentId, pageNumber, { transaction });
         if (!survey.selectionMatchesPage(page, selection)) {
           throw new PropertyTaskError("The selected passage changed. Reopen the PDF page and select it again.", 409);
         }
@@ -627,6 +635,9 @@ class PropertyTaskService {
 
     const page = await survey.getPage(userId, source.user_document_id, source.page_number);
     const available = source.locator && survey.selectionMatchesPage(page, source.locator);
+    await requirePropertyPermission(userId, normalizedPropertyId, READ_PERMISSION_LEVELS);
+    const freshLink = await survey.findActiveLink(normalizedPropertyId, source.user_document_id);
+    if (!freshLink || freshLink.id !== source.property_document_id) throw new PropertyTaskError("Saved passage unavailable.", 404);
     return {
       documentId: source.user_document_id,
       pageNumber: source.page_number,

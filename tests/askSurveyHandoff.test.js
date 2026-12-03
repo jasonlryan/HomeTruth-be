@@ -32,7 +32,7 @@ test('survey Ask bypasses all generic retrieval for guest and authenticated call
   assert.deepEqual(auth.actions,[{actionId:handoff.actionId,propertyId:42,documentId:8}]);
   assert.equal(auth.surveyResult.message,'Private defect');
   assert.equal(JSON.stringify(saved).includes('Private defect'),false);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[[7,{propertyId:42,documentId:8}]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[[7,{propertyId:42,documentId:8,question:body.userMessage}]]);
   assert.deepEqual(handoff.offerForStoredReply(saved[1]).actions,auth.actions);
   existing={...saved[1],update:async value=>{Object.assign(existing,value);return existing;}};
   const continued=await request('handleChat',{user:{id:7},body:{...body,surveyContext:{documentId:8,chatHistoryId:1}}});
