@@ -83,3 +83,9 @@ test('revoked source access during asynchronous answer production blocks release
  f.item.evidence=[{role:'manual',matchStatus:'user_confirmed',exactModel:true,hasText:true,status:'ready',documentId:4}];
  await assert.rejects(f.service.resolve(7,8,{question}),{statusCode:403});
 });
+
+test('known brand/model identity is context, while a different numbered variant stays unsupported',()=>{
+ const extract=require('../services/applianceExtractiveAnswer');const source={id:'test',identity:{brand:'Bosch',model:'WAN28201GB'},text,sections:[{title:'Detergent drawer',text,page:32}]};
+ assert.equal(extract('How do I clean the detergent drawer of my Bosch WAN28201GB?',source).statements.length,1);
+ assert.equal(extract('How do I clean the detergent drawer of my Bosch WAN99999GB?',source).statements.length,0);
+});

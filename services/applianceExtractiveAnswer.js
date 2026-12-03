@@ -1,12 +1,15 @@
 const sourceQuote = require('./itemSourceQuote');
-const ignored = new Set(('how what which when where does this that with from about have your manual please should could would there their they tell instructions instruction machine washing washer dishwasher oven fridge dryer refrigerator freezer appliance bosch programme program setting settings use using work works operate operating clean cleaning can the for and its you my do i a to of in is it on me').split(' '));
+const ignored = new Set(('how what which when where does this that with from about have your manual please should could would there their they tell instructions instruction machine washing washer dishwasher oven fridge dryer refrigerator freezer appliance programme program setting settings use using work works operate operating clean cleaning can the for and its you my do i a to of in is it on me').split(' '));
 const stem = word => word.replace(/(?:ing|es|s)$/,'');
 module.exports = function extractiveAnswer(question, source) {
   const unknown=limitations=>({statements:[],limitations});
   // Extraction is deliberately narrower than synthesis: do not resolve negation,
   // alternatives, numeric settings or model-qualified instructions by keyword overlap.
-  if(/\b(?:not|never|without|instead|except|versus|vs|temperature|degrees|rpm)\b|\d/i.test(question))return unknown('This question requires interpretation or a model-specific setting. I have not inferred an answer from a lexical match.');
-  const terms=[...new Set((question.toLowerCase().match(/[a-z]{3,}/g)||[]).filter(word=>!ignored.has(word)).map(stem))];
+  const model=source.identity?.model;
+  const questionWithoutKnownModel=model?question.replace(new RegExp('\\b'+model.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','gi'),''):question;
+  const excluded=new Set([...ignored,...(source.identity?.brand?.toLowerCase().match(/[a-z]{3,}/g)||[])]);
+  if(/\b(?:not|never|without|instead|except|versus|vs|temperature|degrees|rpm)\b|\d/i.test(questionWithoutKnownModel))return unknown('This question requires interpretation or a model-specific setting. I have not inferred an answer from a lexical match.');
+  const terms=[...new Set((questionWithoutKnownModel.toLowerCase().match(/[a-z]{3,}/g)||[]).filter(word=>!excluded.has(word)).map(stem))];
   if(!terms.length)return unknown('This question needs a more specific task or setting. A general introduction is not an answer.');
   const candidates=(source.sections||[]).filter(section=>{
     const title=section.title.toLowerCase();
