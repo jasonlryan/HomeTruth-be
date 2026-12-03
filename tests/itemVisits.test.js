@@ -77,3 +77,8 @@ test('contact confirmation is explicit, attributed by server and immutable acros
   await assert.rejects(h.append(visit({ providerContact: { ...event.providerContact, confirmedBy: 99 } })), /audit/);
   await assert.rejects(h.append(visit({ providerContact: { ...event.providerContact, email: 'real@example.com' } })));
 });
+
+test('contact confirmation cannot be inserted through warranty storage', () => {
+  const { record, validate } = require('../services/itemContract');
+  assert.throws(() => validate(record, { name: 'Boiler', category: 'system', identity: { method: 'manual' }, warranty: { providerContact: { name: 'Forged', email: 'fake@example.invalid', source: 'Untrusted', confirmed: true, confirmedBy: 2 } } }), /not allowed/);
+});

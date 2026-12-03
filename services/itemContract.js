@@ -65,14 +65,6 @@ const record = Joi.object({
   }),
   warranty: Joi.object({
     provider: text(180),
-  providerContact: Joi.object({
-    name: Joi.string().trim().min(1).max(180).required(),
-    email: Joi.string().trim().max(254).pattern(/^[^\s@]+@[^\s@]+\.invalid$/).required(),
-    source: Joi.string().trim().min(1).max(2000).required(),
-    confirmed: Joi.boolean().valid(true).required(),
-    confirmedBy: Joi.number().integer().positive(),
-    confirmedAt: Joi.string().isoDate()
-  }),
     startDate: date,
     endDate: date,
     terms: text(4000),
