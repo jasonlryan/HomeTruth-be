@@ -2,7 +2,7 @@
 
 From the backend checkout, run `bash scripts/investor-demo/setup.sh` with Docker Compose, Node dependencies and OpenSSL installed. The script starts its own MySQL service on loopback port 3360, applies this checkout’s ordinary migrations, and seeds one transaction. To rebuild the synthetic database, run `bash scripts/investor-demo/setup.sh reset`. Stop any demo API before resetting. A second seed on populated data refuses to overwrite it.
 
-Connection settings and generated Maya/Admin passwords are in the ignored, private `.investor-demo/local.env`. The fixture accounts are maya.demo@example.invalid and admin.demo@example.invalid. The other synthetic users have no distributed password. No payment or mail APIs are invoked. Use a separate demo API/working directory, upload store and Qdrant collections when attaching the frontend; do not point a demo API at the working database or search index.
+Connection settings and generated Maya/Admin passwords are in the ignored, private `.investor-demo/local.env`. The fixture accounts are maya.demo@example.invalid and admin.demo@example.invalid. The other Brighton portfolio users have no distributed password. No payment or mail APIs are invoked. Use a separate demo API/working directory, upload store and Qdrant collections when attaching the frontend; do not point a demo API at the working database or search index.
 
 Brighton v1 originates from the styleguide’s fabricated Brighton address list and John Doe ledger. Stable source keys use properties.source_ref. The investor_demo portfolio_record facts preserve the original property type, listed document names and demo provenance. Ledger entries retain source dates, amounts, vendors and payment states. Listed documents have no invented binaries or vectors. Maya’s PDFs are parsed into private document records; vector indexing is a separate app operation. The manufacturer manual is downloaded from Bosch and hash-checked, outside Git. The schema fingerprint covers table definitions, keys and constraints and excludes next auto-increment values.
 
@@ -18,7 +18,7 @@ Maya’s home items and existing manual are available in the default local launc
 The versioned fixture uses the existing Partner → Programme → Campaign → Cohort →
 Member records, matching ConsentRecord scopes and PilotEvent instrumentation.
 It creates its own synthetic users and programme; it does not enrol the Brighton
-portfolio or Maya, change an existing partner, or enable a real programme. The
+portfolio or Maya, change an unrelated partner, or enable a real programme. The
 Admin ontology already maps programme/participation and consent/access records;
 PilotEvent supplies recorded engagement rather than property outcomes.
 
@@ -42,14 +42,14 @@ dependencies. The fixed database guard requires loopback `127.0.0.1:3360`, datab
 models. Automatic schema sync and external service credentials are disabled in the
 fixture process. Migrations remain the ordinary schema authority; none is added.
 
-Generated analyst and privacy-auditor credentials and programme IDs are saved in
+Generated sponsor, programme-manager, analyst and privacy-auditor identities and programme IDs are saved in
 `.investor-demo/partner-evidence.json` with private file permissions. Never commit,
 print or share this file. Participant passwords are random and are not distributed.
 The seed stores private credentials through an atomic temporary-file rename before
 committing its database transaction, then atomically saves the resulting IDs. Repeating
 `seed` reuses the validated synthetic programme, accounts and campaigns. A pending,
 truncated or missing manifest is recoverable by rerunning `seed`; lost credentials are
-rotated only for its two synthetic staff accounts. A stale manifest after a deliberate
+rotated only for its synthetic staff accounts. A stale manifest after a deliberate
 database reset is rebuilt against the programme key, never an untrusted saved ID.
 No existing participant activity or unrelated data is deleted or recreated. Do not
 reset the whole investor demo to recover this fixture.
@@ -60,15 +60,16 @@ recorded PID is no longer running before removing that stale lock and rerunning 
 command. Startup validation does not acquire a writer lock or modify data; an
 incomplete identity/credential manifest fails closed and asks for seed recovery.
 
+The partner is **Alder Vale Homes (Demo)** and the programme is **Seasonal Home Care**.
 The fixture month is **October 2026**, not the dashboard's default previous month.
 Its campaigns have the following expected results:
 
 | Campaign | Eligible population | Expected evidence |
 | --- | --- | --- |
-| Synthetic measured | 10 | Activation 10 / 100%; setup, task generation, task engagement and repeat use 5 / 50%; feedback participation 0 / 0% |
-| Synthetic measured | Same 10 | Document linking numerator 2 and property-question complement 2 are protected; exported counts/rates are null |
-| Synthetic small | 4 | Suppressed, no population total or metric values |
-| Synthetic empty | 0 | No data, no population total or metric values |
+| Autumn Home Check-in | 10 | Activation 10 / 100%; setup, task generation, task engagement and repeat use 5 / 50%; feedback participation 0 / 0% |
+| Autumn Home Check-in | Same 10 | Document linking numerator 2 and property-question complement 2 are protected; exported counts/rates are null |
+| New Homeowner Welcome | 4 | Suppressed, no population total or metric values |
+| Winter Maintenance Preview | 0 | No data, no population total or metric values |
 
 `verify` reads the persistent synthetic evidence and emits ordinary access audit
 events, without inserting or withdrawing consent/activity. The explicit `probe`
@@ -123,7 +124,7 @@ separate launch requirements. Previously downloaded evidence cannot be recalled.
 
 ### Interpreting the maintenance-reminder decision (KAN-12 AC5)
 
-For October 2026, the synthetic measured campaign shows that five of ten currently
+For October 2026, Autumn Home Check-in shows that five of ten currently
 eligible participants recorded at least one task interaction: **5 / 10 = 50%**.
 The engagement definition combines `task_completed`, `task_dismissed` and
 `task_not_relevant`; one participant counts once across repeated events. It does
@@ -157,3 +158,28 @@ or homeowner lookup is part of this partner walkthrough.
 The explicit disposable `probe` also checks absent consent, withdrawn/removed
 membership and ambiguous duplicate enrolment, then successfully exports before
 revoking its analyst assignment and verifying that a fresh export is denied.
+
+
+### Governed demo roles
+
+The four fixture users all have ordinary `users.role=user` accounts; their authority
+comes from an active `partner_programme_accesses` assignment to this exact programme.
+They share the generated private manifest password and keep the existing email pattern:
+
+| Manifest staff key | Email | Governed access |
+| --- | --- | --- |
+| sponsor | sponsor.evidence.demo@example.invalid | Programme overview, aggregate evidence and export |
+| programme_manager | programme_manager.evidence.demo@example.invalid | Programme overview, evidence/export and programme access audit |
+| analyst | analyst.evidence.demo@example.invalid | Programme overview, aggregate evidence and export |
+| privacy_auditor | privacy_auditor.evidence.demo@example.invalid | Definitions/access audit only; no metrics or export |
+
+The existing HomeTruth admin (`admin.demo@example.invalid`, credentials in private
+`local.env`) manages partnerships through the HT admin workspace. It is distinct
+from the client-facing programme-manager assignment and does not inherit partner
+metrics or export access. No new global role or automatic admin reporting grant exists.
+
+An older two-role manifest remains valid for read-only startup; run `seed` explicitly
+once to add the sponsor and programme-manager accounts/assignments and publish the
+expanded manifest. Existing programme/campaign/member/event IDs, analyst/auditor
+identities and passwords are preserved. Recovery accepts only the known previous demo
+labels before applying the names above; no participant activity is rewritten.

@@ -61,6 +61,28 @@ async function main() {
     return;
   }
   assert.equal(report.state, "available");
+  for (const role of ["sponsor", "programme_manager"]) {
+    assert(
+      fixture.staff[role],
+      "Rerun seed for governed partner role identities",
+    );
+    const token = await login(role);
+    const roleReport = await get(`?month=${fixture.month}`, token);
+    assert.equal(roleReport.status, 200);
+    assert.deepEqual(
+      (await roleReport.json()).data.partitions,
+      report.partitions,
+    );
+    const rolePack = await get(`/export?month=${fixture.month}`, token);
+    assert.equal(rolePack.status, 200);
+    assert.deepEqual((await rolePack.json()).partitions, report.partitions);
+    assert.equal((await get("/definitions", token)).status, 200);
+    const audit = await fetch(
+      origin + `/api/partner/programmes/${fixture.programmeId}/audit-events`,
+      { headers: { authorization: token } },
+    );
+    assert.equal(audit.status, role === "programme_manager" ? 200 : 403);
+  }
   const measured = report.partitions.find(
     (p) => p.campaign.id === fixture.campaigns.measured,
   );
@@ -124,7 +146,7 @@ async function main() {
   ])
     assert.equal((await get("?" + query, analyst)).status, 400);
   console.log(
-    "Verified real HTTP login, 10/5=50% evidence, protected cells and partitions, auditor restrictions, invalid filters and privacy-safe JSON export.",
+    "Verified real HTTP login, 10/5=50% evidence, protected cells and partitions, all governed role exports/audit boundaries, auditor restrictions, invalid filters and privacy-safe JSON export.",
   );
 }
 main().catch((error) => {
