@@ -11,16 +11,16 @@ test('recognises personal survey findings narrowly', () => {
   for (const q of ['What is a survey?', 'Find a surveyor', 'What did my customer survey flag?', 'What does my warranty say?']) assert.equal(handoff.isSurveyRequest(q),false,q);
 });
 test('survey Ask bypasses all generic retrieval for guest and authenticated callers; stores no evidence', async () => {
-  const saved=[]; const calls=[];
+  const saved=[]; const calls=[]; const aiCalls=[]; let rows=[];
   let existing;
-  const history={count:async()=>0, findAll:async()=>[], findOne:async ({where})=>where.id===1&&where.user_id===7?existing:null, create:async value=>{saved.push(value);return {...value,id:1};}};
+  const history={count:async()=>0, findAll:async()=>rows, findOne:async ({where})=>where.id===1&&where.user_id===7?existing:null, create:async value=>{saved.push(value);return {...value,id:1};}};
   const result={status:'answered',message:'Private defect',propertyId:42,documentId:8,findings:[{text:'Private defect',citation:{excerpt:'Secret'}}]};
-  const deps={openai:class {},sequelize:{Op:{}}, '../../config/env':{ai:{OpenAIKey:'test'}},
+  const deps={openai:class {constructor(){this.chat={completions:{create:async request=>{aiCalls.push(request);return {choices:[{message:{content:'General answer'}}]};}}};}},sequelize:{Op:{}}, '../../config/env':{ai:{OpenAIKey:'test'}},
     '../../models/index':{User:{findByPk:async()=>({id:7})},ChatHistory:history,GuestChatSession:history},
     '../../models/guestChatClaim':{findByPk:async()=>null},
     '../../services/guestChatSessionLock':async (_db,_id,fn)=>fn({user_id:null},{}),
     '../../services/surveyFindingService':{answer:async (...args)=>{calls.push(args);return result;}},
-    '../../services/vectorStore':{},'../../services/webSearchService':{},'../../services/unifiedRetrievalService':{},'../../services/pilotAnalyticsService':{}};
+    '../../services/vectorStore':{searchSimilarChunks:async()=>[]},'../../services/webSearchService':{},'../../services/unifiedRetrievalService':{},'../../services/pilotAnalyticsService':{}};
   const base=path.resolve(__dirname,'../Controllers/AI');
   const sandbox={module:{exports:{}},console,process:{env:{}},require:name=>deps[name]??(name==='node:crypto'?require(name):require(path.resolve(base,name)))};
   vm.runInNewContext(fs.readFileSync(path.join(base,'ai_chat.js'),'utf8'),sandbox);
@@ -44,6 +44,9 @@ test('survey Ask bypasses all generic retrieval for guest and authenticated call
   assert.equal(unsupported.surveyResult.status,'unsupported');
   assert.equal(unsupported.actions,undefined);
   assert.equal(calls.length,2,'unsupported operations never execute the findings service');
+  rows=[{user_message:'What did my survey flag? Secret address',assistant_reply:'Secret detail',action:{actionId:handoff.actionId}}];
+  await request('handleAnonymousChat',{body:{userMessage:'What is stamp duty?',sessionId:'general'}});
+  assert.equal(JSON.stringify(aiCalls).includes('Secret'),false,'private survey turns stay out of later generic prompts');
 });
 
 test('guest claim strips all survey context and evidence',async()=>{
