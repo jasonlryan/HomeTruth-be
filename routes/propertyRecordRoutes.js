@@ -12,6 +12,7 @@ router.post("/", PropertyRecordController.createPropertyRecord);
 router.get("/", PropertyRecordController.listPropertyRecords);
 router.get("/:id/documents", PropertyRecordController.listPropertyDocuments);
 router.post("/:id/documents", PropertyRecordController.linkPropertyDocument);
+router.use("/:propertyId", require("./homeHandoverRoutes"));
 router.use("/:propertyId", propertyFactRoutes);
 router.use("/:propertyId", propertyTaskRoutes);
 if (process.env.HT_APPLIANCE_ITEMS_ENABLED === "true") {

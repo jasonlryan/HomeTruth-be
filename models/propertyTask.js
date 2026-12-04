@@ -32,7 +32,7 @@ const PropertyTask = sequelize.define(
         "document_expiry",
         "missing_baseline",
         "known_issue_follow_up",
-        "evidence_improvement"
+        "evidence_improvement",
       ),
       allowNull: false,
     },
@@ -66,7 +66,7 @@ const PropertyTask = sequelize.define(
         "property_document",
         "evidence_source",
         "system",
-        "manual"
+        "manual",
       ),
       allowNull: false,
       defaultValue: "rule",
@@ -125,7 +125,24 @@ const PropertyTask = sequelize.define(
     tableName: "property_tasks",
     underscored: true,
     timestamps: true,
-  }
+    hooks: {
+      afterCreate(row, options) {
+        return require("../services/propertyRecordAudience").capture(
+          row,
+          "PropertyTask",
+          options,
+        );
+      },
+      async afterBulkCreate(rows, options) {
+        for (const row of rows)
+          await require("../services/propertyRecordAudience").capture(
+            row,
+            "PropertyTask",
+            options,
+          );
+      },
+    },
+  },
 );
 
 module.exports = PropertyTask;

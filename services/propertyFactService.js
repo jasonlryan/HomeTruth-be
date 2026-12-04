@@ -357,6 +357,10 @@ class PropertyFactService {
     await access.prepare(facts, "fact");
     const decisions = await Promise.all(facts.map(fact => access.fact(fact)));
     const mappedFacts = await mapFactsWithEvidence(facts.filter((fact, index) => decisions[index]), options);
+    for(const fact of mappedFacts){
+      const disclosure=access.disclosure(fact);
+      if(disclosure)Object.assign(fact,{value:disclosure.value,attributions:disclosure.attributions,disclosureVerification:disclosure.verification,statementRevision:disclosure.revision,handoverFieldId:disclosure.fieldRevisionId});
+    }
 
     return {
       facts: mappedFacts,

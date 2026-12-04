@@ -667,7 +667,7 @@ class PropertyTaskService {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
 
     return sequelize.transaction(async (transaction) => {
-      await requirePropertyPermission(
+      const relationship=await requirePropertyPermission(
         userId,
         normalizedPropertyId,
         CONTRIBUTOR_PERMISSION_LEVELS,
@@ -691,10 +691,21 @@ class PropertyTaskService {
 
       for (const proposal of proposals) {
         const payload = normalizeTaskProposal(proposal);
-        const existing = await PropertyTask.findOne({
+        let existing = await PropertyTask.findOne({
           where: { generation_key: payload.generation_key },
           transaction,
         });
+
+        if(existing) {
+          const existingAccess=sourceAccess(userId,normalizedPropertyId,{transaction});
+          await existingAccess.prepare([existing],'task');
+          if(!await existingAccess.task(existing)) {
+            // A new household must not refresh or inherit a predecessor's task.
+            payload.generation_key+=`:relationship:${relationship.id}`;
+            existing=await PropertyTask.findOne({where:{generation_key:payload.generation_key},transaction});
+            if(existing){await existingAccess.prepare([existing],'task');if(!await existingAccess.task(existing))continue;}
+          }
+        }
 
         if (existing) {
           if (existing.status === "open") {

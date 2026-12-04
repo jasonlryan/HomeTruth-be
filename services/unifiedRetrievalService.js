@@ -281,13 +281,15 @@ class UnifiedRetrievalService {
 
     if (facts.length) {
       lines.push("Current property facts:");
+      if(facts.some(fact=>fact.fact_namespace==='handover'))lines.push('Attributed handover statements record what their authors report. Past cost is not an estimate of increased property value; repair history alone does not prove a cause of damp or staining.');
       facts.forEach((fact) => {
         const evidence = evidenceById.get(fact.evidence_source_id);
-        const value = fact.display_value || formatJsonValue(fact.value_json);
+        const disclosure=access.disclosure(fact);
+        const value = disclosure?formatJsonValue(disclosure.value):fact.display_value || formatJsonValue(fact.value_json);
         lines.push(
           `- ${fact.fact_namespace}.${fact.fact_type}: ${value || "recorded"}${
             fact.unit ? ` ${fact.unit}` : ""
-          }; verification: ${fact.verification_status}${
+          }; verification: ${disclosure?.verification||fact.verification_status}${disclosure?.attributions?`; attributed to: ${disclosure.attributions.map(actor=>actor.label).join(", ")}`:""}${
             evidence?.source_name ? `; evidence: ${evidence.source_name}` : ""
           }.`
         );

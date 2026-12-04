@@ -6,8 +6,10 @@ const vm = require('node:vm');
 
 function fixture() {
   const rows = {
+    Audience:[],
+    LegacyAccess:[7,8].map(user_id=>({relationship_id:user_id,property_id:10,user_id,relationship_version:'1',cutover_at:'2030-01-01'})),
     Property: [{ id: 10 }],
-    PropertyPerson: [7, 8].map(user_id => ({ id: user_id, user_id, property_id: 10, relationship_status: 'active', permission_level: 'contribute' })),
+    PropertyPerson: [7, 8].map(user_id => ({ id: user_id, access_revision:1, user_id, property_id: 10, relationship_status: 'active', permission_level: 'contribute' })),
     PropertyAddress: [],
     PropertyDocument: [{ id: 20, property_id: 10, user_document_id: 30, is_active: true }],
     UserDocument: [{ id: 30, user_id: 7, is_active: true, name: 'Private survey' }],
@@ -32,7 +34,7 @@ function fixture() {
     create: async values => { const row = {id: rows[name].length + 1000, ...values}; rows[name].push(row); return row; },
     update: async () => [1],
     findByPk: async id => rows[name].find(row => row.id === id),
-    findAll: async ({where = {}}) => { calls.push(name); return rows[name].filter(row => match(row, where)); },
+    findAll: async ({where = {}}) => { calls.push(name); rows[name].forEach(row=>{row.createdAt ||= '2026-01-01';}); return rows[name].filter(row => match(row, where)); },
   }]));
   const cache = {};
   function load(name) {
@@ -40,6 +42,7 @@ function fixture() {
     const module = {exports: {}};
     vm.runInNewContext(`(function(require,module,exports){${fs.readFileSync(path.join(__dirname, '../services', name + '.js'), 'utf8')}\n})`, { console, Date })(dep => {
       if (dep === '../models') return models;
+      if (dep === '../models/homeHandover')return {LegacyAccess:models.LegacyAccess,Audience:models.Audience};
       if (dep === '../models/homeItem') return models.HomeItem;
       if (dep === '../models/homeItemEvidence') return models.HomeItemEvidence;
       if (dep === 'sequelize') return {Op: {in: inKey}};

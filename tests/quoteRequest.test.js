@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const Module = require('node:module');
 
 function harness(serviceHistory = false) {
-  const state = { sourceAccess:'private_document', permission: 'contribute', propertyId: 1, userId: 2, available: true, digest: 'a'.repeat(64), cycle: 'service-event-1', requests: [], dispatches: [], replies: [] };
+  const state = { relationshipStatus:'active', startDate:null, endDate:null, sourceAccess:'private_document', permission: 'contribute', propertyId: 1, userId: 2, available: true, digest: 'a'.repeat(64), cycle: 'service-event-1', requests: [], dispatches: [], replies: [] };
   function table(rows) {
     const matches = (row, where) => Object.entries(where).every(([key, value]) => row[key] === value);
     return {
@@ -14,7 +14,7 @@ function harness(serviceHistory = false) {
     };
   }
   const models = {
-    PropertyPerson: { async findOne({ where }) { return where.property_id === state.propertyId && where.user_id === state.userId ? { permission_level: state.permission } : null; } },
+    PropertyPerson: { async findOne({ where }) { return where.property_id === state.propertyId && where.user_id === state.userId ? { relationship_status:state.relationshipStatus, start_date:state.startDate, end_date:state.endDate, permission_level: state.permission } : null; } },
     PropertyTask: { async findOne({ where }) { return where.id === 3 && where.property_id === 1 && where.assigned_user_id === 2 ? { id: 3, source_id: 4, ...(serviceHistory ? { source_type: 'system', source_model: 'HomeItem', task_type: 'service_due', metadata: { eventId: state.cycle } } : {}) } : null; } },
     EvidenceSource: { async findOne() { return { id: 4, source_access:state.sourceAccess, user_document_id: 5, property_document_id: 6, page_number: 2, locator: { start: 0, end: 7, digest: 'a'.repeat(64) } }; } },
     PropertyDocument: { async findOne() { return state.available ? { id: 6 } : null; } },
@@ -195,4 +195,31 @@ test('unknown evidence classification blocks dependent quote mutations and sourc
   await assert.rejects(run('save',{...draft,revision:1}),{statusCode:409});
   await assert.rejects(run('approve',{revision:1}),{statusCode:409});
   assert.equal(state.dispatches.length,0);
+});
+
+
+test('dated or revoked relationships deny every direct survey and service quote action', async () => {
+  for (const serviceHistory of [false, true]) {
+    for (const change of [{endDate:'2000-01-01'}, {startDate:'2999-01-01'}, {relationshipStatus:'revoked'}]) {
+      const {run,state} = harness(serviceHistory);
+      await run('save', draft);
+      await run('approve', {revision:1});
+      Object.assign(state,change);
+      for (const [action,body] of [['read',{}], ['save',{...draft,revision:1}], ['approve',{revision:1}], ['dispatch',dispatch], ['reply',{revision:1}], ['reconcile',{dispatchId:1,outcome:'sent'}]]) {
+        await assert.rejects(run(action,body),{statusCode:404},action+' must require a current dated relationship');
+      }
+      assert.equal(state.dispatches.length,0);
+      assert.equal(state.replies.length,0);
+      assert.equal(state.requests.length,1);
+    }
+  }
+});
+
+test('current dated relationship preserves authorized quote recovery', async () => {
+  for (const serviceHistory of [false,true]) {
+    const {run,state}=harness(serviceHistory);
+    state.startDate='2000-01-01';state.endDate='2999-01-01';
+    await run('save',draft);
+    assert.equal((await run('read')).recipient_email,draft.recipientEmail);
+  }
 });
