@@ -60,14 +60,14 @@ async function savedText(doc,parse) {
 }
 module.exports=function({items,resolve=resolveManual,fetchPdf=download,parse=parseManual,parseSaved=savedText,answer=extractiveAnswer,fallback=async()=>({status:'unavailable',notice:'No verified readable manufacturer manual is available. No paid search or save has run.'})}) {
   return {async resolve(user,home,payload) {
-    validate(Joi.object({question:Joi.string().trim().min(1).max(4000).required(),itemId:Joi.number().integer().positive(),searchConfirmation:Joi.object({confirmed:Joi.valid(true).required(),requestKey:Joi.string().guid().required(),itemVersion:Joi.number().integer().positive().required()})}).required(),payload);
+    validate(Joi.object({question:Joi.string().trim().min(1).max(4000).required(),itemId:Joi.number().integer().positive(),itemSelection:Joi.string().valid('context','explicit'),searchConfirmation:Joi.object({confirmed:Joi.valid(true).required(),requestKey:Joi.string().guid().required(),itemVersion:Joi.number().integer().positive().required()})}).required(),payload);
     const question=payload.question,kind=kindFor(question);
     const appliances=(await items.list(user,home)).filter(item=>item.record.category==='appliance');
     const choices=appliances.filter(item=>!kind || kindFor(item.record.name)===kind);
     let selected=payload.itemId ? appliances.find(item=>item.id===payload.itemId) : null;
     if(payload.itemId && !selected) throw new ItemError('Appliance not found in this home.',404);
     const named=namedItems(question,appliances);
-    if(named.length>1 && !named.some(item=>item.id===selected?.id)) return {status:'choose_item',question,choices:named.map(item=>({id:item.id,name:item.record.name,room:item.record.room,identity:item.record.identity}))};
+    if(named.length>1 && (payload.itemSelection==='context' || !named.some(item=>item.id===selected?.id))) return {status:'choose_item',question,choices:named.map(item=>({id:item.id,name:item.record.name,room:item.record.room,identity:item.record.identity}))};
     if(named.length===1) {
       if(payload.searchConfirmation && payload.itemId!==named[0].id) throw new ItemError('The appliance changed. Review it before confirming a search.',409);
       selected=named[0];

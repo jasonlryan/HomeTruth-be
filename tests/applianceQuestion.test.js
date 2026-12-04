@@ -197,3 +197,13 @@ test('a stale third appliance never wins over two explicitly named accessible pe
  assert.equal(result.status,'choose_item');assert.deepEqual(result.choices.map(item=>item.id),[1,2]);assert.deepEqual(f.calls,[]);
  assert.equal((await f.service.resolve(7,8,{itemId:2,question})).itemId,2);
 });
+
+test('ambient hints clarify multiply named peers while explicit and legacy picks resume the same question',async()=>{
+ const f=twoWashers(),question='Get the manual for my Kitchen washing machine and Utility washing machine';
+ const ambiguous=await f.service.resolve(7,8,{itemId:1,itemSelection:'context',question});
+ assert.equal(ambiguous.status,'choose_item');assert.deepEqual(ambiguous.choices.map(item=>item.id),[1,2]);assert.deepEqual(f.calls,[]);
+ for(const itemSelection of ['explicit',undefined]) {
+  const result=await f.service.resolve(7,8,{itemId:2,...(itemSelection?{itemSelection}:{}),question});
+  assert.equal(result.itemId,2);assert.equal(result.status,'ready');
+ }
+});
