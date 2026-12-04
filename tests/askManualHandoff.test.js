@@ -86,3 +86,9 @@ test('persisted actions survive copy changes and null legacy rows retain their h
  assert.deepEqual(actionForRequest(42,{homeId:99,itemId:8}),{actionId:'find_appliance_manual',homeId:42});
  assert.deepEqual(offerForStoredReply({action:{actionId:'other'},assistantReply:reply,userMessage:'Find my washer manual'}),{});
 });
+
+test('optional item choice origin survives a typed Ask action without changing legacy actions',()=>{
+ const {actionForRequest}=require('../services/askManualHandoff');
+ assert.deepEqual(actionForRequest(8,{homeId:8,itemId:2,itemSelection:'context'}),{actionId:'find_appliance_manual',homeId:8,itemId:2,itemSelection:'context'});
+ assert.deepEqual(actionForRequest(8,{homeId:8,itemId:2}),{actionId:'find_appliance_manual',homeId:8,itemId:2});
+});

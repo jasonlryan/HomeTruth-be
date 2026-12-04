@@ -31,6 +31,7 @@ function scopeForRequest(message,propertyId,context) {
 }
 function actionForRequest(propertyId, context) {
   return {actionId, ...(propertyId ? {homeId:propertyId} : {}),
-    ...(context?.itemId && String(context.homeId) === String(propertyId) ? {itemId:context.itemId} : {})};
+    ...(context?.itemId && String(context.homeId) === String(propertyId) ? {itemId:context.itemId,
+      ...(['context','explicit'].includes(context.itemSelection)?{itemSelection:context.itemSelection}:{})} : {})};
 }
 module.exports = { actionForRequest, isManualRequest, isAssistanceRequest, scopeForRequest, reply, offerForStoredReply };

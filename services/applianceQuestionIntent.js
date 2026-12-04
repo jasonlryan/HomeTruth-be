@@ -11,4 +11,5 @@ function isApplianceQuestion(text, scoped = false) {
     /\b(?:use|using|work|works|operate|operating|clean|cleaning|programme|program|setting|settings|cycle|cycles|filter|drawer|detergent|temperature|spin|start|reset)\b/i.test(text) &&
     !/\b(?:buy|cost|price|insurance|mortgage|warranty|manual transmission)\b/i.test(text);
 }
-module.exports = { kindFor, isApplianceQuestion };
+const withoutApplianceKind = text => kinds.reduce((value,[,pattern])=>value.replace(pattern,' '),String(text || ''));
+module.exports = { kindFor, isApplianceQuestion, withoutApplianceKind };

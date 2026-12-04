@@ -477,7 +477,7 @@ const chatController = {
             id:require('../../services/itemContract').id(context.itemId), property_id:selectedPropertyId, archived:false
           }});
           if (scopedItem?.record?.category === 'appliance') {
-            applianceAction = manualHandoff.actionForRequest(selectedPropertyId, {homeId:selectedPropertyId,itemId:scopedItem.id});
+            applianceAction = manualHandoff.actionForRequest(selectedPropertyId, {homeId:selectedPropertyId,itemId:scopedItem.id,itemSelection:context.itemSelection});
           }
         }
       }

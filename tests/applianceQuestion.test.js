@@ -158,6 +158,8 @@ function twoWashers(overrides={}) {
 test('explicit accessible item name or exact model overrides remembered washer and preserves the original task',async()=>{
  for(const question of ['How do I clean the detergent drawer on my Utility room washing machine?',
   'How do I clean the detergent drawer on my Utility washing machine?',
+  'How do I clean the detergent drawer on my Utility washer?',
+  'How do I clean the detergent drawer on the washing machine in the utility room?',
   'How do I clean the detergent drawer on my Bosch WAN28201GB?']) {
   const f=twoWashers();const result=await f.service.resolve(7,8,{itemId:1,question});
   assert.equal(result.itemId,2);assert.equal(result.status,'ready');assert.equal(result.question,question);
@@ -206,4 +208,10 @@ test('ambient hints clarify multiply named peers while explicit and legacy picks
   const result=await f.service.resolve(7,8,{itemId:2,...(itemSelection?{itemSelection}:{}),question});
   assert.equal(result.itemId,2);assert.equal(result.status,'ready');
  }
+});
+
+test('qualified kind synonyms retain ambiguity when two accessible washers share the room',async()=>{
+ const f=twoWashers();f.kitchen.record.name='Utility spare washing machine';f.kitchen.record.room='Utility room';
+ const result=await f.service.resolve(7,8,{question:'Get the manual for the washer in the utility room',itemId:1,itemSelection:'context'});
+ assert.equal(result.status,'choose_item');assert.deepEqual(result.choices.map(item=>item.id),[1,2]);assert.deepEqual(f.calls,[]);
 });
