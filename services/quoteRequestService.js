@@ -1,4 +1,5 @@
 const evidenceVisibility = require("./propertyEvidenceVisibility");
+const hasCurrentReadPermission = require("./propertyReadPermission");
 const db = require('../config/database');
 const { isDeepStrictEqual } = require('node:util');
 const { PropertyPerson, PropertyTask, EvidenceSource, PropertyDocument } = require('../models');
@@ -24,7 +25,7 @@ function fields(body) {
 }
 async function authorize(userId, propertyId, transaction) {
   const relationship = await PropertyPerson.findOne({ where: { property_id: propertyId, user_id: userId, relationship_status: 'active' }, transaction, lock: transaction.LOCK.UPDATE });
-  if (!relationship) throw new QuoteError('Home unavailable.', 404);
+  if (!hasCurrentReadPermission(relationship)) throw new QuoteError('Home unavailable.', 404);
   if (!['contribute', 'manage', 'admin'].includes(relationship.permission_level)) throw new QuoteError('Permission to contribute is required.', 403);
 }
 async function source(userId, propertyId, taskId, transaction) {
