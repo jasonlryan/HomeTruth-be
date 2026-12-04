@@ -1,3 +1,5 @@
+const evidenceVisibility = require("./propertyEvidenceVisibility");
+const factVisibility = require("./propertyFactVisibility");
 const { PropertyPerson, Property, PropertyAddress, PropertyDocument, UserDocument, EvidenceSource, PropertyFact } = require('../models');
 class SurveyFindingError extends Error {
   constructor(message, statusCode = 400) { super(message); this.name = 'SurveyFindingError'; this.statusCode = statusCode; }
@@ -124,7 +126,8 @@ async function answer(userId, options = {}) {
     const sources = await EvidenceSource.findAll({ where: { property_id: propertyId, property_document_id: link.id, user_document_id: document.id, source_type: 'user_document' } });
     if (sources.length) {
       const facts = await PropertyFact.findAll({ where: { property_id: propertyId, evidence_source_id: sources.map(source => source.id), is_current: true, verification_status: ['user_confirmed', 'evidence_verified'] } });
-      const reviewed = new Set(facts.map(fact => fact.evidence_source_id));
+      const readableSources = new Set(sources.filter(source => evidenceVisibility(source, true)).map(source => source.id));
+      const reviewed = new Set(facts.filter(fact => factVisibility(fact, readableSources.has(fact.evidence_source_id))).map(fact => fact.evidence_source_id));
       reviewedSnapshot = { sources: sources.filter(source => reviewed.has(source.id)).map(source => ({ id: source.id, excerpt: source.excerpt, page: source.page_number })), factIds: facts.map(fact => fact.id) };
       findings = sources.filter(source => reviewed.has(source.id)).flatMap(source => extractFindings(source.excerpt, { ...citation, evidenceSourceId: source.id, pageNumber: source.page_number || undefined }, topic)).slice(0, 8);
     }
@@ -149,7 +152,8 @@ async function answer(userId, options = {}) {
   if (reviewedSnapshot && findings.length) {
     const sources = await EvidenceSource.findAll({ where: { property_id: propertyId, property_document_id: link.id, user_document_id: document.id, source_type: 'user_document' } });
     const facts = await PropertyFact.findAll({ where: { property_id: propertyId, evidence_source_id: reviewedSnapshot.sources.map(source => source.id), is_current: true, verification_status: ['user_confirmed', 'evidence_verified'] } });
-    const reviewed = new Set(facts.map(fact => fact.evidence_source_id));
+    const readableSources = new Set(sources.filter(source => evidenceVisibility(source, true)).map(source => source.id));
+    const reviewed = new Set(facts.filter(fact => factVisibility(fact, readableSources.has(fact.evidence_source_id))).map(fact => fact.evidence_source_id));
     if (reviewedSnapshot.sources.some(old => !sources.some(now => now.id === old.id && now.excerpt === old.excerpt && now.page_number === old.page && reviewed.has(now.id)))) throw new SurveyFindingError('The reviewed evidence changed. Please try again.', 409);
   }
   const relationship = await PropertyPerson.findOne({ where: { user_id: userId, property_id: propertyId, relationship_status: 'active', permission_level: ['read', 'contribute', 'manage', 'admin'] } });

@@ -11,7 +11,7 @@ function fixture(overrides = {}) {
     findAll: async query => { calls.push([name, query]); return name === 'PropertyPerson' ? [{ property_id: 2,relationship_status:'active',permission_level:'read' }] : name === 'Property' ? [{ id: 2 }] : name === 'PropertyDocument' ? [{ id: 4, property_id: 2, user_document_id: 9 }] : name === 'UserDocument' ? [doc] : []; }
   };
   for (const [name, methods] of Object.entries(overrides)) if (models[name]) Object.assign(models[name], methods);
-  const sandbox = { module: { exports: {} }, require: name => { if(name === './propertyReadPermission') return require('../services/propertyReadPermission'); if (name === './surveyPassageService') return overrides.passage; assert.equal(name, '../models'); return models; } };
+  const sandbox = { module: { exports: {} }, require: name => { if(name === './propertyEvidenceVisibility') return require('../services/propertyEvidenceVisibility'); if(name === './propertyFactVisibility') return require('../services/propertyFactVisibility'); if(name === './propertyReadPermission') return require('../services/propertyReadPermission'); if (name === './surveyPassageService') return overrides.passage; assert.equal(name, '../models'); return models; } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../services/surveyFindingService'), 'utf8'), sandbox);
   return { service: sandbox.module.exports, calls, doc, models };
 }
@@ -80,7 +80,7 @@ test('rejects stale or forged scope and rechecks after reading evidence', async 
   await assert.rejects(g.service.answer(1, { propertyId: '2x' }));
 });
 test('reviewed evidence fallback uses linked source excerpts, not fact display values', async () => {
-  const f = fixture({ EvidenceSource: { findAll: async () => [{ id: 7, excerpt: 'The roof has a visible crack and requires repair.', page_number: 3 }] }, PropertyFact: { findAll: async () => [{ evidence_source_id: 7, display_value: 'Made up diagnosis' }] } });
+  const f = fixture({ EvidenceSource: { findAll: async () => [{ id: 7, property_document_id:4, user_document_id:9, source_access:'private_document', excerpt: 'The roof has a visible crack and requires repair.', page_number: 3 }] }, PropertyFact: { findAll: async () => [{ evidence_source_id: 7, source_access: 'source_required', display_value: 'Made up diagnosis' }] } });
   f.doc.text_content = '';
   const result = await f.service.answer(1, { propertyId: 2 });
   assert.equal(result.status, 'answered'); assert.equal(result.findings[0].citation.evidenceSourceId, 7); assert.equal(result.findings[0].citation.pageNumber, 3);
@@ -148,7 +148,7 @@ test('roof quote carries caveats with precise verified page-two locator and cont
  assert.equal(result.canFollowUp,true);
 });
 test('unverified reviewed excerpt has no actionable passage and other topics stay unsupported',async()=>{
- const f=fixture({EvidenceSource:{findAll:async()=>[{id:7,excerpt:'The roof has a visible crack.',page_number:3}]},PropertyFact:{findAll:async()=>[{evidence_source_id:7}]}});
+ const f=fixture({EvidenceSource:{findAll:async()=>[{id:7,property_document_id:4,user_document_id:9,source_access:'private_document',excerpt:'The roof has a visible crack.',page_number:3}]},PropertyFact:{findAll:async()=>[{evidence_source_id:7,source_access:'source_required'}]}});
  f.doc.text_content='';
  const result=await f.service.answer(1,{propertyId:2,topic:'roof'});
  assert.equal(result.status,'answered'); assert.equal(result.findings[0].passage,undefined);
@@ -168,4 +168,12 @@ test('roof section ends before another component and does not quote bathroom dec
  const {service}=fixture();
  const findings=service.extractFindings('Roof coverings\nThe roof was in good condition.\nE4 Main walls\nA crack was observed.\nBathroom\nThe tiles were cracked.',{},'roof');
  assert.equal(findings.length,1);assert.equal(findings[0].text,'The roof was in good condition.');
+});
+
+test('unknown legacy fact cannot certify a reviewed evidence excerpt', async () => {
+  const f=fixture({EvidenceSource:{findAll:async()=>[{id:7,property_document_id:4,user_document_id:9,source_access:'private_document',excerpt:'The roof has a visible crack.',page_number:3}]},PropertyFact:{findAll:async()=>[{evidence_source_id:7,source_access:'unknown'}]}});
+  f.doc.text_content='';
+  const result=await f.service.answer(1,{propertyId:2});
+  assert.equal(result.status,'unsupported');
+  assert.equal(JSON.stringify(result).includes('visible crack'),false);
 });

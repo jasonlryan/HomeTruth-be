@@ -11,10 +11,10 @@ function fixture() {
     PropertyAddress: [],
     PropertyDocument: [{ id: 20, property_id: 10, user_document_id: 30, is_active: true }],
     UserDocument: [{ id: 30, user_id: 7, is_active: true, name: 'Private survey' }],
-    EvidenceSource: [{ id: 40, property_id: 10, property_document_id: 20, user_document_id: 30, source_type: 'user_document', source_name: 'Private name', excerpt: 'Private excerpt', locator: { start: 0 } }],
+    EvidenceSource: [{ id: 40, property_id: 10, property_document_id: 20, user_document_id: 30, source_type: 'user_document', source_access: 'private_document', source_name: 'Private name', excerpt: 'Private excerpt', locator: { start: 0 } }],
     PropertyFact: [
-      { id: 50, property_id: 10, is_current: true, evidence_source_id: 40, created_from: 'manual', fact_namespace: 'risk', fact_type: 'known_issue', display_value: 'Private roof' },
-      { id: 51, property_id: 10, is_current: true, created_from: 'manual', fact_namespace: 'maintenance', fact_type: 'next_service_due', display_value: 'Shared service' },
+      { id: 50, property_id: 10, is_current: true, evidence_source_id: 40, source_access: 'source_required', created_from: 'manual', fact_namespace: 'risk', fact_type: 'known_issue', display_value: 'Private roof' },
+      { id: 51, property_id: 10, is_current: true, source_access: 'property_shared', created_from: 'manual', fact_namespace: 'maintenance', fact_type: 'next_service_due', display_value: 'Shared service' },
     ],
     PropertyTask: [
       { id: 60, property_id: 10, source_model: 'PropertyFact', source_type: 'property_fact', source_id: 50, title: 'Private task', status: 'open' },
@@ -139,4 +139,58 @@ test('fact write responses cannot disclose another uploader source and reject be
   const created = await f.facts.createEvidenceSource(7, 10, {propertyDocumentId: 20});
   assert.equal(created.sourceName, 'Private survey');
   assert.equal((await f.facts.createEvidenceSource(7, 10, {userDocumentId: 30})).sourceName, 'Private survey');
+});
+
+test('durable classification keeps deleted-source facts and dependent actions private on every read and retry', async () => {
+  const f = fixture();
+  f.rows.PropertyFact.push({id:52,property_id:10,is_current:true,created_from:'manual',source_access:'unknown',fact_namespace:'risk',fact_type:'known_issue',display_value:'Ambiguous historical private value'});
+  f.rows.PropertyTask.push({id:62,property_id:10,status:'open',source_model:'PropertyFact',source_type:'property_fact',source_id:52,title:'Ambiguous dependent action'});
+  for (const userId of [7,8]) {
+    assert.equal((await f.facts.listPropertyFacts(userId,10)).facts.some(row=>row.id===52),false);
+    assert.equal((await f.tasks.listPropertyTasks(userId,10)).some(row=>row.id===62),false);
+  }
+  // Simulate ON DELETE SET NULL: manual origin survives, durable restriction does too.
+  f.rows.EvidenceSource.splice(0);
+  f.rows.PropertyFact[0].evidence_source_id=null;
+  for(let retry=0;retry<2;retry++) for(const userId of [7,8]) {
+    const facts=await f.facts.listPropertyFacts(userId,10);
+    assert.deepEqual(Array.from(facts.facts,row=>row.id),[51]);
+    assert.deepEqual(Array.from((await f.records.getPropertyRecord(userId,10)).currentFacts,row=>row.id),[51]);
+    assert.deepEqual(Array.from(await f.tasks.listPropertyTasks(userId,10),row=>row.id),[61]);
+    await assert.rejects(f.tasks.updateTaskStatus(userId,10,60,{status:'open'}),{statusCode:404});
+    await assert.rejects(f.tasks.listTaskStatusEvents(userId,10,60),{statusCode:404});
+  }
+});
+
+test('dependent task generation never persists or refreshes inaccessible and unknown fact proposals', async () => {
+  const f=fixture();
+  f.rows.PropertyFact.push({id:52,property_id:10,is_current:true,created_from:'manual',source_access:'unknown',fact_namespace:'risk',fact_type:'known_issue',display_value:'Unknown secret'});
+  f.rows.PropertyTask[0].generation_key='property:10:fact:50:known_issue_follow_up';
+  f.rows.PropertyTask[0].update=async()=>assert.fail('private action refreshed by co-owner');
+  await f.tasks.generateTasksForProperty(8,10);
+  assert.equal(f.rows.PropertyTask.some(row=>row.id!==60&&[50,52].includes(row.source_id)),false);
+  assert.equal(f.rows.PropertyTaskStatusEvent.some(row=>row.metadata?.generationKey?.includes('fact:50')||row.metadata?.generationKey?.includes('fact:52')),false);
+});
+
+test('surviving manual evidence retains private classification after both document links are deleted', async () => {
+  const f=fixture();
+  Object.assign(f.rows.EvidenceSource[0],{source_type:'manual',source_access:'private_document'});
+  f.rows.PropertyTask.push({id:63,property_id:10,status:'open',source_model:'EvidenceSource',source_type:'manual',source_id:40,title:'Private passage action'});
+  assert.equal((await f.facts.listPropertyFacts(7,10)).facts.length,2);
+  f.rows.PropertyDocument.splice(0);f.rows.UserDocument.splice(0);
+  Object.assign(f.rows.EvidenceSource[0],{property_document_id:null,user_document_id:null});
+  for(const userId of [7,8]) {
+    assert.equal((await f.facts.listPropertyFacts(userId,10)).facts.length,1);
+    assert.deepEqual(Array.from(await f.tasks.listPropertyTasks(userId,10),row=>row.id),[61]);
+    for(const taskId of [60,63]) {
+      await assert.rejects(f.tasks.updateTaskStatus(userId,10,taskId,{status:'open'}),{statusCode:404});
+      await assert.rejects(f.tasks.listTaskStatusEvents(userId,10,taskId),{statusCode:404});
+    }
+  }
+});
+
+test('unknown source cannot authorise a fact even while its document is live', async () => {
+  const f=fixture();f.rows.EvidenceSource[0].source_access='unknown';
+  assert.equal((await f.facts.listPropertyFacts(7,10)).facts.length,1);
+  assert.equal((await f.tasks.listPropertyTasks(7,10)).length,1);
 });

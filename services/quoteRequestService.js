@@ -1,3 +1,4 @@
+const evidenceVisibility = require("./propertyEvidenceVisibility");
 const db = require('../config/database');
 const { isDeepStrictEqual } = require('node:util');
 const { PropertyPerson, PropertyTask, EvidenceSource, PropertyDocument } = require('../models');
@@ -33,7 +34,7 @@ async function source(userId, propertyId, taskId, transaction) {
   const evidence = task && await EvidenceSource.findOne({ where: { id: task.source_id, property_id: propertyId }, transaction, lock: transaction.LOCK.UPDATE });
   if (!evidence?.user_document_id || !evidence.locator) throw new QuoteError('The saved survey passage is unavailable.', 409);
   const link = await PropertyDocument.findOne({ where: { id: evidence.property_document_id, property_id: propertyId, user_document_id: evidence.user_document_id, is_active: true }, transaction, lock: transaction.LOCK.UPDATE });
-  if (!link) throw new QuoteError('The survey link is unavailable.', 409);
+  if (!link || !evidenceVisibility(evidence, true)) throw new QuoteError('The survey link is unavailable.', 409);
   const page = await survey.getPage(userId, evidence.user_document_id, evidence.page_number, { transaction });
   if (!survey.selectionMatchesPage(page, evidence.locator)) throw new QuoteError('The survey passage changed. Review the source again.', 409);
   const snapshot = { documentId: evidence.user_document_id, evidenceSourceId: evidence.id, pageNumber: evidence.page_number, start: evidence.locator.start, end: evidence.locator.end, digest: evidence.locator.digest, excerpt: page.text.slice(evidence.locator.start, evidence.locator.end) };

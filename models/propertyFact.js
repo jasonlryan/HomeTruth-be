@@ -1,5 +1,6 @@
 const { DataTypes } = require("sequelize");
 const sequelize = require("../config/database");
+const origin = require("../services/propertyFactOrigin");
 
 const PropertyFact = sequelize.define(
   "PropertyFact",
@@ -24,6 +25,11 @@ const PropertyFact = sequelize.define(
         model: "evidence_sources",
         key: "id",
       },
+    },
+    source_access: {
+      type: DataTypes.ENUM(...origin.VALUES),
+      allowNull: false,
+      defaultValue: "unknown",
     },
     fact_namespace: {
       type: DataTypes.STRING(80),
@@ -96,6 +102,20 @@ const PropertyFact = sequelize.define(
     tableName: "property_facts",
     underscored: true,
     timestamps: true,
+    hooks: {
+      beforeBulkUpdate(options) {
+        if (["source_access", "evidence_source_id", "created_from"].some(field =>
+          Object.prototype.hasOwnProperty.call(options.attributes, field))) {
+          throw new Error("Fact origin changes require a validated instance or an explicit replacement fact");
+        }
+      },
+      beforeValidate(fact) {
+        const values = fact.get({plain: true});
+        fact.source_access = fact.isNewRecord
+          ? origin.forInsert(values)
+          : origin.forUpdate(fact._previousDataValues, values);
+      },
+    },
   }
 );
 

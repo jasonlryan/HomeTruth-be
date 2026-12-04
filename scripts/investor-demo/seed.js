@@ -76,7 +76,8 @@ async function insertPortfolio(db) {
   await db.query("INSERT INTO property_addresses (property_id,address_line_1,town_city,postcode,country,source_type,address_fingerprint) VALUES ?",[addresses]);
   await db.query("INSERT INTO property_people (property_id,user_id,relationship_type,relationship_status,permission_level,is_primary,source_type,source_ref) VALUES ?",[owners]);
   await db.query("INSERT INTO subscriptions (user_id,plan,status,expires_at) VALUES ?",[subscriptions]);
-  await db.query("INSERT INTO property_facts (property_id,fact_namespace,fact_type,value_json,created_from) VALUES ?",[facts]);
+  await db.query("INSERT INTO property_facts (property_id,fact_namespace,fact_type,value_json,created_from,source_access) VALUES ?",
+    [facts.map(fact => [...fact, "property_shared"])]);
   for (const [id,name,model] of [[1,"Kitchen washing machine","WAN28281GB"],[2,"Utility room washing machine","WAN28201GB"]]) {
     const record = {name,category:"appliance",identity:{brand:"Bosch",model,method:"manual"},purchase:{},warranty:{},values:{},history:[]};
     await db.query("INSERT INTO home_items (id,property_id,created_by_user_id,request_key,record) VALUES (?,1001,1001,?,?)",[id,crypto.randomUUID(),JSON.stringify(record)]);

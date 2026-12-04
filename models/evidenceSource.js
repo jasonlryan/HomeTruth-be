@@ -1,9 +1,15 @@
 const { DataTypes } = require("sequelize");
 const sequelize = require("../config/database");
+const origin = require("../services/propertyFactOrigin");
 
 const EvidenceSource = sequelize.define(
   "EvidenceSource",
   {
+    source_access: {
+      type: DataTypes.ENUM(...origin.EVIDENCE_VALUES),
+      allowNull: false,
+      defaultValue: "unknown",
+    },
     id: {
       type: DataTypes.INTEGER,
       primaryKey: true,
@@ -91,6 +97,20 @@ const EvidenceSource = sequelize.define(
     tableName: "evidence_sources",
     underscored: true,
     timestamps: true,
+    hooks: {
+      beforeBulkUpdate(options) {
+        if (["source_access", "property_document_id", "user_document_id", "source_type"].some(field =>
+          Object.prototype.hasOwnProperty.call(options.attributes, field))) {
+          throw new Error("Evidence origin changes require a validated instance or an explicit replacement source");
+        }
+      },
+      beforeValidate(evidence) {
+        const values = evidence.get({plain: true});
+        evidence.source_access = evidence.isNewRecord
+          ? origin.evidenceForInsert(values)
+          : origin.evidenceForUpdate(evidence._previousDataValues, values);
+      },
+    },
   }
 );
 

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const Module = require('node:module');
 
 function harness(serviceHistory = false) {
-  const state = { permission: 'contribute', propertyId: 1, userId: 2, available: true, digest: 'a'.repeat(64), cycle: 'service-event-1', requests: [], dispatches: [], replies: [] };
+  const state = { sourceAccess:'private_document', permission: 'contribute', propertyId: 1, userId: 2, available: true, digest: 'a'.repeat(64), cycle: 'service-event-1', requests: [], dispatches: [], replies: [] };
   function table(rows) {
     const matches = (row, where) => Object.entries(where).every(([key, value]) => row[key] === value);
     return {
@@ -16,7 +16,7 @@ function harness(serviceHistory = false) {
   const models = {
     PropertyPerson: { async findOne({ where }) { return where.property_id === state.propertyId && where.user_id === state.userId ? { permission_level: state.permission } : null; } },
     PropertyTask: { async findOne({ where }) { return where.id === 3 && where.property_id === 1 && where.assigned_user_id === 2 ? { id: 3, source_id: 4, ...(serviceHistory ? { source_type: 'system', source_model: 'HomeItem', task_type: 'service_due', metadata: { eventId: state.cycle } } : {}) } : null; } },
-    EvidenceSource: { async findOne() { return { id: 4, user_document_id: 5, property_document_id: 6, page_number: 2, locator: { start: 0, end: 7, digest: 'a'.repeat(64) } }; } },
+    EvidenceSource: { async findOne() { return { id: 4, source_access:state.sourceAccess, user_document_id: 5, property_document_id: 6, page_number: 2, locator: { start: 0, end: 7, digest: 'a'.repeat(64) } }; } },
     PropertyDocument: { async findOne() { return state.available ? { id: 6 } : null; } },
   };
   // Serialize transactions as MySQL's locked property relationship does.
@@ -182,4 +182,17 @@ test('unavailable new service cycle never restores a prior cycle recipient or di
   state.cycle = 'service-event-2'; state.available = false; const read = await run('read');
   assert.equal(read.request, null); assert.equal(read.evidenceAvailable, false);
   assert.equal(read.recipient_email, undefined); assert.equal(read.dispatches, undefined); assert.equal(read.evidence_snapshot, null);
+});
+
+
+test('unknown evidence classification blocks dependent quote mutations and source recovery', async () => {
+  const {run,state}=harness();
+  await run('save',draft);
+  state.sourceAccess='unknown';
+  const restored=await run('read');
+  assert.equal(restored.evidenceAvailable,false);
+  assert.equal(restored.evidence_snapshot,null);
+  await assert.rejects(run('save',{...draft,revision:1}),{statusCode:409});
+  await assert.rejects(run('approve',{revision:1}),{statusCode:409});
+  assert.equal(state.dispatches.length,0);
 });
