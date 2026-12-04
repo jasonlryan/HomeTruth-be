@@ -21,6 +21,7 @@ if [[ ! -e "$envfile" ]]; then
     echo DB_NAME=hometruth_investor_demo
     echo "DB_PASSWORD=$(openssl rand -hex 32)"
     echo "MAYA_PASSWORD=$(openssl rand -hex 24)"
+    echo "BUYER_PASSWORD=$(openssl rand -hex 24)"
     echo "ADMIN_PASSWORD=$(openssl rand -hex 24)"
   } > "$tmp"
   ln "$tmp" "$envfile" || { echo "Concurrent setup; retry." >&2; exit 1; }
@@ -53,3 +54,4 @@ if [[ ! -f "$manual" ]]; then
 fi
 node "$dir/seed.js"
 node "$dir/verify.js"
+node "$dir/handover-demo.js"

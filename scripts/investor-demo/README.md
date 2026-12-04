@@ -294,3 +294,34 @@ rendered configuration and resulting mount before starting Compose Qdrant. Leave
 and verify collections, point counts and retrieval before resuming the API.
 Never run `down --volumes` during adoption. This task does not perform adoption
 or stop the live instance; the alternate project avoids its name, port and volume.
+
+### Private recording and selective handover (KAN-55)
+
+A clean `setup.sh seed` also installs Maya’s completed gutter repair, separate
+care recommendation, private £360 payment receipt AW-018-P (26 May 2026),
+private saved plan and jointly attributed garden example. The contractor repaired
+the gutter on 21 May and water-tested the joint with no leak observed during that
+test; the invoice is dated 22 May. This does not establish a cause of internal
+damp. Garden work is a separate statement and is not part of a gutter handover.
+
+For an existing populated demo, apply the current migrations using its saved
+local settings, then run `bash scripts/investor-demo/handover-demo.sh`. This adds
+missing fixtures without resetting the database. It reuses an existing AW-018-P
+receipt only when its transaction matches the invoice and the versioned amount,
+currency and payment date. An archived receipt or inactive document link is
+refused, never revived. Existing relationship status and credentials are preserved.
+
+The incoming account is `incoming.demo@example.invalid`; its password is the
+private `BUYER_PASSWORD` entry in the selected project’s `local.env`. Maya’s
+existing `MAYA_PASSWORD` stays unchanged. Alex’s garden co-owner account is locked
+and exists to demonstrate joint attribution and field-specific approvals.
+The receipt remains Maya’s private document. The fixture offers no package and
+shares no amount or document automatically. In the handover interface, select
+Maya’s gutter statement and review its work and care fields; amount and document
+start off. The incoming owner receives fields only after the deliberate offer
+and acceptance. The private plan and unrelated garden never join that selection.
+
+The additive command can be repeated with the same inputs. Stable operation keys
+avoid duplicate plans and statement revisions, and receipt/people lookup avoids
+duplicate uploads or relationships. A changed or withdrawn fixture is not reset;
+use a separate demo project for a fresh lifecycle rehearsal.
