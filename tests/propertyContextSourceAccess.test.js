@@ -7,14 +7,16 @@ const vm = require('node:vm');
 function load(file, dependencies) {
   const module = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${fs.readFileSync(path.join(__dirname, '..', file), 'utf8')}\n})`, { console })(
-    name => dependencies[name] || (name === "./propertyReadPermission" ? require("../services/propertyReadPermission") : name === "./propertyFactVisibility" ? require("../services/propertyFactVisibility") : name === "./propertyEvidenceVisibility" ? require("../services/propertyEvidenceVisibility") : require(name)), module, module.exports);
+    name => dependencies[name] || (name === "./propertyHouseholdAccess" ? require('../services/propertyHouseholdAccess') : name === "./propertyReadPermission" ? require("../services/propertyReadPermission") : name === "./propertyFactVisibility" ? require("../services/propertyFactVisibility") : name === "./propertyEvidenceVisibility" ? require("../services/propertyEvidenceVisibility") : require(name)), module, module.exports);
   return module.exports;
 }
 
 function fixture() {
   const rows = {
+    Audience:[],
+    LegacyAccess:[{relationship_id:1,property_id:10,user_id:7,relationship_version:'1',cutover_at:'2030-01-01'}],
     Property: [{ id: 10, property_type: 'house' }],
-    PropertyPerson: [{ id: 1, user_id: 7, property_id: 10, relationship_status: 'active', permission_level: 'read' }],
+    PropertyPerson: [{ id: 1, access_revision:1, user_id: 7, property_id: 10, relationship_status: 'active', permission_level: 'read' }],
     PropertyAddress: [{ id: 2, property_id: 10, is_current: true }],
     PropertyDocument: [{ id: 20, property_id: 10, user_document_id: 30, is_active: true }],
     UserDocument: [{ id: 30, user_id: 7, is_active: true, name: 'Private survey title' }],
@@ -32,10 +34,11 @@ function fixture() {
     findByPk: async id => rows[name].find(record => record.id === id) || null,
     findAll: async ({ where = {}, offset = 0, limit = Infinity }) => {
       calls.push({ name, where, limit });
+      rows[name].forEach(record=>{record.createdAt ||= '2026-01-01';});
       return rows[name].filter(record => matches(record, where)).slice(offset, offset + limit);
     },
   }]));
-  const access = load('services/propertyContextSourceAccess.js', { '../models': models, sequelize: { Op: { in: inKey } } });
+  const access = load('services/propertyContextSourceAccess.js', { '../models': models, '../models/homeHandover':{LegacyAccess:models.LegacyAccess,Audience:models.Audience}, sequelize: { Op: { in: inKey } } });
   const service = load('services/unifiedRetrievalService.js', {
     '../models': models, sequelize: { Op: { in: inKey } },
     './propertyContextSourceAccess': access,

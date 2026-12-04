@@ -79,7 +79,7 @@ const PropertyFact = sequelize.define(
         "evidence_verified",
         "partner_verified",
         "disputed",
-        "expired"
+        "expired",
       ),
       allowNull: false,
       defaultValue: "suggested",
@@ -103,20 +103,41 @@ const PropertyFact = sequelize.define(
     underscored: true,
     timestamps: true,
     hooks: {
+      afterCreate(row, options) {
+        return require("../services/propertyRecordAudience").capture(
+          row,
+          "PropertyFact",
+          options,
+        );
+      },
+      async afterBulkCreate(rows, options) {
+        for (const row of rows)
+          await require("../services/propertyRecordAudience").capture(
+            row,
+            "PropertyFact",
+            options,
+          );
+      },
       beforeBulkUpdate(options) {
-        if (["source_access", "evidence_source_id", "created_from"].some(field =>
-          Object.prototype.hasOwnProperty.call(options.attributes, field))) {
-          throw new Error("Fact origin changes require a validated instance or an explicit replacement fact");
+        if (
+          ["source_access", "evidence_source_id", "created_from"].some(
+            (field) =>
+              Object.prototype.hasOwnProperty.call(options.attributes, field),
+          )
+        ) {
+          throw new Error(
+            "Fact origin changes require a validated instance or an explicit replacement fact",
+          );
         }
       },
       beforeValidate(fact) {
-        const values = fact.get({plain: true});
+        const values = fact.get({ plain: true });
         fact.source_access = fact.isNewRecord
           ? origin.forInsert(values)
           : origin.forUpdate(fact._previousDataValues, values);
       },
     },
-  }
+  },
 );
 
 module.exports = PropertyFact;

@@ -343,6 +343,14 @@ const chatController = {
             chatHistory:[savedChat],actions:[savedChat.action],homeContext:{status:properties.length?'property_required':'property_missing',properties,chatHistoryId:savedChat.id}}});
         }
       }
+      if (selectedPropertyId) {
+        const handover=await require('../../services/askHomeHandover').execute(user_id,selectedPropertyId,userMessage);
+        if(handover){
+          const turn={user_id:parseInt(user_id),conversation_id:currentConversationId,userMessage,assistantReply:handover.assistantReply,property_id:selectedPropertyId,action:handover.action,evidence_scope:{kind:'private',handover:true},is_saved};
+          const savedChat=homeContinuation?await homeContinuation.update(turn):await ChatHistory.create(turn);
+          return res.status(201).json({success:true,data:{conversation_id:currentConversationId,savedChat,chatHistory:[{id:savedChat.id,userMessage,assistantReply:handover.assistantReply,actions:handover.action?[handover.action]:[]}],actions:handover.action?[handover.action]:[],is_saved}});
+        }
+      }
       // Parallelize unified retrieval, web search, and saved count fetch (if needed) for better performance
       const offerManual = assistanceIntent;
       const externalQuery = chatScope.externalQuery(userMessage, selectedPropertyId, previousChats);
@@ -769,7 +777,7 @@ const chatController = {
           ...(unavailable ? {id:chat.id, conversation_id:convId, userMessage:'Home conversation unavailable', action:null, property_id:null} : (chat.toJSON ? chat.toJSON() : chat)),
           assistantReply: unavailable ? 'Access to this home is no longer available.' : recheckedStoredReply(chat),
           ...(!unavailable && surveyHandoff.offerForStoredReply(chat)),
-          ...(!unavailable && chat.action?.actionId === 'select_chat_home' ? {actions:[chat.action]} : {}),
+          ...(!unavailable && ['select_chat_home','review_home_handover'].includes(chat.action?.actionId) ? {actions:[chat.action]} : {}),
           ...(!unavailable && manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
         });
         conversationGroups[convId].messageCount++;

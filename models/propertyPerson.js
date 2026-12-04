@@ -4,6 +4,11 @@ const sequelize = require("../config/database");
 const PropertyPerson = sequelize.define(
   "PropertyPerson",
   {
+    access_revision: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 1,
+    },
     id: {
       type: DataTypes.INTEGER,
       primaryKey: true,
@@ -39,18 +44,12 @@ const PropertyPerson = sequelize.define(
         "lender",
         "insurer",
         "viewer",
-        "other"
+        "other",
       ),
       allowNull: false,
     },
     relationship_status: {
-      type: DataTypes.ENUM(
-        "invited",
-        "active",
-        "ended",
-        "revoked",
-        "disputed"
-      ),
+      type: DataTypes.ENUM("invited", "active", "ended", "revoked", "disputed"),
       allowNull: false,
       defaultValue: "active",
     },
@@ -78,7 +77,7 @@ const PropertyPerson = sequelize.define(
         "user_confirmed",
         "evidence_verified",
         "partner_verified",
-        "disputed"
+        "disputed",
       ),
       allowNull: false,
       defaultValue: "unverified",
@@ -89,7 +88,7 @@ const PropertyPerson = sequelize.define(
         "user_profile",
         "document",
         "partner_api",
-        "system"
+        "system",
       ),
       allowNull: false,
       defaultValue: "manual",
@@ -103,7 +102,58 @@ const PropertyPerson = sequelize.define(
     tableName: "property_people",
     underscored: true,
     timestamps: true,
-  }
+    hooks: {
+      beforeBulkUpdate(options) {
+        const protectedFields = [
+          "relationship_status",
+          "relationship_type",
+          "permission_level",
+          "start_date",
+          "end_date",
+          "user_id",
+          "property_id",
+          "access_revision",
+        ];
+        if (
+          protectedFields.some((name) =>
+            Object.prototype.hasOwnProperty.call(options.attributes, name),
+          )
+        )
+          throw new Error(
+            "Relationship authority changes require a locked instance transition",
+          );
+      },
+      beforeValidate(row) {
+        if (row.isNewRecord) {
+          row.access_revision = 1;
+          return;
+        }
+        const protectedFields = [
+          "relationship_status",
+          "relationship_type",
+          "permission_level",
+          "start_date",
+          "end_date",
+          "user_id",
+          "property_id",
+        ];
+        const changed = protectedFields.some((name) => row.changed(name));
+        if (changed) {
+          if (
+            ["ended", "revoked"].includes(
+              row._previousDataValues.relationship_status,
+            ) &&
+            row.relationship_status === "active"
+          )
+            throw new Error(
+              "Create a new relationship after departure or revocation",
+            );
+          row.access_revision =
+            Number(row._previousDataValues.access_revision) + 1;
+        } else row.access_revision = row._previousDataValues.access_revision;
+      },
+    },
+  },
 );
 
 module.exports = PropertyPerson;
