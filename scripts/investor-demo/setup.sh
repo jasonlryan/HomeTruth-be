@@ -53,5 +53,5 @@ if [[ ! -f "$manual" ]]; then
   mv "$tmp" "$manual"
 fi
 node "$dir/seed.js"
-node "$dir/verify.js"
 node "$dir/handover-demo.js"
+HANDOVER_DEMO_VERIFY_REQUIRED=true node "$dir/verify.js"

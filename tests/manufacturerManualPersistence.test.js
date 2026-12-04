@@ -5,12 +5,13 @@ const createService = require('../services/homeItemService');
 function fixture() {
   let access = 'manage';
   let checks = 0;
-  const row = { id: 2, property_id: 1001, version: 1, record: { identity: { brand: 'Bosch', model: 'WAN28201GB' } } };
+  const row = { id: 2, property_id: 1001, created_by_user_id:7, version: 1, record: { identity: { brand: 'Bosch', model: 'WAN28201GB' } } };
   const link = { brand: 'Bosch', model: 'WAN28201GB', sourceUrl: 'https://www.bosch-home.co.uk/en/product/WAN28201GB', manualUrl: 'https://media3.bsh-group.com/Documents/9001441974_A.pdf' };
   const service = createService({
     Item: { findOne: async ({where}) => where.id === 2 && where.property_id === 1001 ? row : null,
       update: async (changes, {where}) => { assert.equal(where.version, row.version); Object.assign(row, changes); return [1]; } },
-    Person: { findOne: async () => access ? { permission_level: access } : null },
+    Person: { findOne: async () => access ? { id:1, relationship_status:'active', permission_level: access, access_revision:1 } : null },
+    householdModels:{LegacyAccess:{findOne:async()=>null},Audience:{findOne:async()=>null}},
     resolveManufacturerManual: async () => { checks++; return link; },
     // Any accidental evidence write/import would fail: no document/vector dependencies exist.
   });

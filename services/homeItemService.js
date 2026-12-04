@@ -4,17 +4,26 @@ const { Op } = require('sequelize');
 const { containsModel, domainsFor, officialURL, isOperatingManual } = require('./applianceManualPolicy');
 const { readable } = require('./itemSource');
 const { ItemError, record, validate, id, readLevels, writeLevels } = require('./itemContract');
+const currentRelationship = require('./propertyReadPermission');
+const householdAccess = require('./propertyHouseholdAccess');
 // Injectable dependencies keep permission/persistence tests independent of application startup.
-module.exports = function createHomeItemService({ Item, Evidence, Person, Document, PropertyDocument, Task, TaskEvent, db, resolveManufacturerManual = resolveManual }) {
+module.exports = function createHomeItemService({ Item, Evidence, Person, Document, PropertyDocument, Task, TaskEvent, db, householdModels, taskVisibility, resolveManufacturerManual = resolveManual }) {
   const permission = async (user, home, write = false, options = {}) => {
     const relation = await Person.findOne({ where: { user_id: id(user), property_id: id(home), relationship_status: 'active' }, ...options });
-    if (!relation) throw new ItemError('Home record not found', 404);
+    if (!currentRelationship(relation)) throw new ItemError('Home record not found', 404);
     if (!(write ? writeLevels : readLevels).has(relation.permission_level)) throw new ItemError('Permission required for this home', 403);
   };
-  const find = async (user, home, itemId, write = false) => {
-    await permission(user, home, write);
-    const item = await Item.findOne({ where: { id: id(itemId), property_id: id(home), archived: false } });
-    if (!item) throw new ItemError('Item not found', 404);
+  const audience = (user, home, options = {}) => householdAccess({
+    PropertyPerson: Person,
+    ...(householdModels || require('../models/homeHandover')),
+  }, id(user), id(home), options);
+  const canRead = async (user, home, item, options = {}) =>
+    item && item.property_id === id(home) && !item.archived &&
+    audience(user, home, options).shared(item, 'HomeItem');
+  const find = async (user, home, itemId, write = false, options = {}) => {
+    await permission(user, home, write, options);
+    const item = await Item.findOne({ where: { id: id(itemId), property_id: id(home), archived: false }, ...options });
+    if (!item || !await canRead(user, home, item, options)) throw new ItemError('Item not found', 404);
     return item;
   };
   const document = async (user, documentId, options = {}) => {
@@ -63,7 +72,7 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
       version: row.version, archived: row.archived, updatedAt: row.updatedAt };
   };
   return {
-    permission, document, find,
+    permission, document, find, canRead,
     async manufacturerManual(user, home, itemId, confirmation) {
       const writing = confirmation !== undefined;
       if (writing) validate(Joi.object({
@@ -84,7 +93,13 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
       if (!count) throw new ItemError('The appliance changed. Reload its manual link.', 409);
       return { registered: true, link };
     },
-    async list(user, home) { await permission(user, home); return (await Item.findAll({ where: { property_id: id(home), archived: false }, order: [['id','DESC']] })).map(response); },
+    async list(user, home) {
+      await permission(user, home);
+      const rows = await Item.findAll({ where: { property_id: id(home), archived: false }, order: [['id','DESC']] });
+      const access = audience(user, home);
+      const visible = await Promise.all(rows.map(row => access.shared(row, 'HomeItem')));
+      return rows.filter((row,index) => visible[index]).map(response);
+    },
     async get(user, home, itemId) {
       const item = await find(user, home, itemId);
       const links = await Evidence.findAll({ where: { item_id: item.id } });
@@ -101,7 +116,15 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
             verifiedDate: exactModel ? doc.ai_analysis?.retrievedAt || null : null });
         }
       }
-      const reminder = Task && await Task.findOne({ where: { property_id: id(home), source_model: 'HomeItem', source_id: item.id, generation_key: `item:${home}:${item.id}:service_due` } });
+      let reminder = Task && await Task.findOne({ where: { property_id: id(home), source_model: 'HomeItem', source_id: item.id, generation_key: `item:${home}:${item.id}:service_due` } });
+      if (reminder) {
+        const readable = taskVisibility || (async (actor, property, task) => {
+          const policy = require('./propertyContextSourceAccess')(id(actor), id(property));
+          await policy.prepare([task], 'task');
+          return policy.task(task);
+        });
+        if (!await readable(user, home, reminder)) reminder = null;
+      }
       return { ...response(item), evidence, vaultManual: await vaultMatch(user, home, item, evidence), serviceReminder: reminder ? { id: reminder.id, canRequestQuote: reminder.assigned_user_id === id(user), status: reminder.status, dueDate: reminder.due_date, basis: reminder.metadata } : null };
     },
     async create(user, home, payload) {
@@ -109,6 +132,7 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
       validate(Joi.object({ requestKey: Joi.string().guid().required(), record: record.required() }).required(), payload);
       if (payload.record.history?.some(event => event.eventId || event.visitId || event.status || event.providerContact)) throw new ItemError('Save the item first, then record its visits.');
       const [row] = await Item.findOrCreate({ where: { property_id: id(home), request_key: payload.requestKey }, defaults: { created_by_user_id: id(user), record: payload.record, version: 1, archived: false } });
+      if (!await canRead(user, home, row)) throw new ItemError('Item not found', 404);
       return response(row);
     },
     async update(user, home, itemId, payload) {
@@ -125,6 +149,7 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
         return db.transaction(async transaction => {
           await permission(user, home, true, { transaction, lock: transaction.LOCK.UPDATE });
           const locked = await Item.findOne({ where: { id: id(itemId), property_id: id(home), archived: false }, transaction, lock: transaction.LOCK.UPDATE });
+          if (locked && !await canRead(user, home, locked, {transaction})) throw new ItemError('Item not found', 404);
           if (!locked || locked.version !== payload.version) throw new ItemError('This record changed. Reload before saving.', 409);
           if (Task) {
             const reminder = await Task.findOne({ where: { property_id: id(home), source_model: 'HomeItem', source_id: locked.id, generation_key: `item:${home}:${locked.id}:service_due`, status: 'open' }, transaction, lock: transaction.LOCK.UPDATE });
@@ -150,6 +175,8 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
       const item = await find(user, home, itemId, true);
       validate(Joi.object({ documentId: Joi.number().integer().positive().required(), role: Joi.string().valid('manual','receipt','warranty','installation','service','other').required(), matchStatus: Joi.string().valid('unreviewed','user_confirmed','different_model').required() }), payload);
       return db.transaction(async transaction => {
+      await permission(user, home, true, {transaction, lock:transaction.LOCK.UPDATE});
+      if (!await canRead(user, home, item, {transaction})) throw new ItemError('Item not found', 404);
       // Serialize associations through the original document, including cross-home checks.
       const sourceDocument = await document(user, payload.documentId, { transaction, lock: transaction.LOCK.UPDATE });
       if (vaultVersion !== null) {

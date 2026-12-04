@@ -206,3 +206,14 @@ test("deactivated receipt property link is never reactivated", async () => {
   assert.deepEqual(f.state.links, [{ id: 6, is_active: 0 }]);
   assert.equal(f.state.operations.size, 0);
 });
+
+
+test('demo verifier supports baseline and requires the named receipt after handover seed', () => {
+  const {canonicalMayaDocuments} = require('../scripts/investor-demo/verify');
+  const baseline = ['survey.pdf','quote.pdf','repair-invoice.pdf','bosch-WAN28281GB.pdf'].map((name,index)=>({id:index+1,name,is_active:1}));
+  assert.equal(canonicalMayaDocuments(baseline).length,4);
+  assert.throws(()=>canonicalMayaDocuments(baseline,true),/canonical Maya document/);
+  const receipt={id:5,name:fixture.receiptName,is_active:1,ai_analysis:{transaction:{reference:'AW-018-P',amount_minor:36000,currency:'GBP',paid_on:'2026-05-26',invoice_document_id:3}}};
+  assert.equal(canonicalMayaDocuments([...baseline,receipt,{id:6,name:'Unrelated later upload',is_active:1}],true).length,5);
+  assert.throws(()=>canonicalMayaDocuments([...baseline,receipt,{...receipt,id:7}],true),/canonical Maya document/);
+});

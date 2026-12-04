@@ -15,7 +15,7 @@ module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEv
       await items.find(user, home, itemId, true);
       return db.transaction(async transaction => {
         await items.permission(user, home, true, { transaction, lock: transaction.LOCK.UPDATE });
-        const item = await Item.findOne({ where: { id: id(itemId), property_id: id(home), archived: false }, transaction, lock: transaction.LOCK.UPDATE });
+        const item = await items.find(user, home, itemId, true, { transaction, lock: transaction.LOCK.UPDATE });
         if (!item) throw new ItemError('Item not found', 404);
         const history = item.record.history || [];
         const event = payload.event;
