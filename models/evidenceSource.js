@@ -47,7 +47,7 @@ const EvidenceSource = sequelize.define(
         "manual",
         "partner_api",
         "listing",
-        "ai_extraction"
+        "ai_extraction",
       ),
       allowNull: false,
     },
@@ -98,20 +98,45 @@ const EvidenceSource = sequelize.define(
     underscored: true,
     timestamps: true,
     hooks: {
+      afterCreate(row, options) {
+        return require("../services/propertyRecordAudience").capture(
+          row,
+          "EvidenceSource",
+          options,
+        );
+      },
+      async afterBulkCreate(rows, options) {
+        for (const row of rows)
+          await require("../services/propertyRecordAudience").capture(
+            row,
+            "EvidenceSource",
+            options,
+          );
+      },
       beforeBulkUpdate(options) {
-        if (["source_access", "property_document_id", "user_document_id", "source_type"].some(field =>
-          Object.prototype.hasOwnProperty.call(options.attributes, field))) {
-          throw new Error("Evidence origin changes require a validated instance or an explicit replacement source");
+        if (
+          [
+            "source_access",
+            "property_document_id",
+            "user_document_id",
+            "source_type",
+          ].some((field) =>
+            Object.prototype.hasOwnProperty.call(options.attributes, field),
+          )
+        ) {
+          throw new Error(
+            "Evidence origin changes require a validated instance or an explicit replacement source",
+          );
         }
       },
       beforeValidate(evidence) {
-        const values = evidence.get({plain: true});
+        const values = evidence.get({ plain: true });
         evidence.source_access = evidence.isNewRecord
           ? origin.evidenceForInsert(values)
           : origin.evidenceForUpdate(evidence._previousDataValues, values);
       },
     },
-  }
+  },
 );
 
 module.exports = EvidenceSource;

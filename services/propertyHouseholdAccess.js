@@ -8,7 +8,8 @@ module.exports = function householdAccess(
   options = {},
 ) {
   let prepared;
-  async function prepare() {
+  const audiences = new Map();
+  async function membership() {
     if (!prepared)
       prepared = (async () => {
         const relationship = await models.PropertyPerson.findOne({
@@ -32,22 +33,41 @@ module.exports = function householdAccess(
       })();
     return prepared;
   }
-  async function shared(record, recordModel = "PropertyFact") {
-    const state = await prepare();
-    if (!state) return false;
-    if (record.created_by_user_id === userId) return true;
-    const { relationship, snapshot } = state;
-    const audience = await models.Audience.findOne({
+  async function prepare(records, recordModel = "PropertyFact") {
+    const state = await membership();
+    if (!state) return;
+    const keys = records.filter(
+      (record) => !audiences.has(`${recordModel}:${record.id}`),
+    );
+    if (!keys.length) return;
+    const rows = await models.Audience.findAll({
       where: {
         record_model: recordModel,
-        record_id: record.id,
+        record_id: keys.map((record) => record.id),
         property_id: propertyId,
-        relationship_id: relationship.id,
-        relationship_version: String(relationship.access_revision),
+        relationship_id: state.relationship.id,
+        relationship_version: String(state.relationship.access_revision),
       },
       transaction: options.transaction,
     });
-    if (audience) return true;
+    keys.forEach((record) =>
+      audiences.set(`${recordModel}:${record.id}`, false),
+    );
+    rows.forEach((row) =>
+      audiences.set(`${recordModel}:${row.record_id}`, true),
+    );
+  }
+  async function shared(record, recordModel = "PropertyFact") {
+    const state = await membership();
+    if (!state) return false;
+    if (
+      record.created_by_user_id === userId ||
+      record.extracted_by_user_id === userId
+    )
+      return true;
+    await prepare([record], recordModel);
+    if (audiences.get(`${recordModel}:${record.id}`)) return true;
+    const { relationship, snapshot } = state;
     return Boolean(
       snapshot &&
       String(relationship.access_revision) === snapshot.relationship_version &&
@@ -55,5 +75,5 @@ module.exports = function householdAccess(
       new Date(record.createdAt) <= new Date(snapshot.cutover_at),
     );
   }
-  return { shared };
+  return { shared, prepare };
 };

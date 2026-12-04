@@ -50,6 +50,12 @@ module.exports = {
         status: { ...str(20), defaultValue: "current" },
       },
       handover_approvals: {
+        authority_kind: {
+          type: S.STRING(30),
+          allowNull: false,
+          defaultValue: "statement",
+        },
+        source_revision: { type: S.STRING(64), allowNull: true },
         field_id: n,
         user_id: n,
         recipient_user_id: n,
@@ -107,6 +113,57 @@ module.exports = {
           created_at: { type: S.DATE, allowNull: false },
           updated_at: { type: S.DATE, allowNull: false },
         });
+    const approvalColumns = await q.describeTable("handover_approvals");
+    if (!approvalColumns.authority_kind)
+      await q.addColumn("handover_approvals", "authority_kind", {
+        type: S.STRING(30),
+        allowNull: false,
+        defaultValue: "statement",
+      });
+    if (!approvalColumns.source_revision)
+      await q.addColumn("handover_approvals", "source_revision", {
+        type: S.STRING(64),
+        allowNull: true,
+      });
+    const foreignKeys = [
+      ["handover_fields", "property_id", "properties"],
+      ["handover_fields", "property_fact_id", "property_facts"],
+      ["handover_fields", "author_user_id", "users"],
+      ["handover_approvals", "field_id", "handover_fields"],
+      ["handover_approvals", "user_id", "users"],
+      ["handover_approvals", "recipient_user_id", "users"],
+      ["home_handovers", "property_id", "properties"],
+      ["home_handovers", "sender_user_id", "users"],
+      ["home_handovers", "recipient_user_id", "users"],
+      ["handover_offer_fields", "offer_id", "home_handovers"],
+      ["handover_offer_fields", "field_id", "handover_fields"],
+      ["private_home_plans", "property_id", "properties"],
+      ["private_home_plans", "user_id", "users"],
+      ["handover_operations", "property_id", "properties"],
+      ["handover_operations", "user_id", "users"],
+      ["handover_authorities", "relationship_id", "property_people"],
+      ["handover_authorities", "property_id", "properties"],
+      ["handover_authorities", "user_id", "users"],
+      ["legacy_household_access", "relationship_id", "property_people"],
+      ["property_record_audiences", "relationship_id", "property_people"],
+      ["property_record_audiences", "property_id", "properties"],
+    ];
+    for (const [table, column, target] of foreignKeys) {
+      const name = `fk_${table}_${column}`;
+      const [existing] = await q.sequelize.query(
+        "SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:table AND CONSTRAINT_NAME=:name",
+        { replacements: { table, name } },
+      );
+      if (!existing.length)
+        await q.addConstraint(table, {
+          fields: [column],
+          type: "foreign key",
+          name,
+          references: { table: target, field: "id" },
+          onDelete: "CASCADE",
+          onUpdate: "CASCADE",
+        });
+    }
     // Commit the cutover and reader snapshot together. MySQL DDL above can retry;
     // a committed snapshot is never extended to relationships added afterwards.
     await q.sequelize.transaction(async (transaction) => {
@@ -129,6 +186,17 @@ module.exports = {
     });
     for (const [table, name, cols] of [
       [
+        "handover_fields",
+        "handover_field_lineage",
+        ["statement_key", "kind", "revision"],
+      ],
+      ["handover_fields", "handover_field_fact_identity", ["property_fact_id"]],
+      [
+        "property_record_audiences",
+        "property_record_reader_identity",
+        ["record_model", "record_id", "relationship_id"],
+      ],
+      [
         "handover_operations",
         "handover_operation_identity",
         ["user_id", "property_id", "operation", "request_key"],
@@ -147,6 +215,17 @@ module.exports = {
       if (!(await q.showIndex(table)).some((i) => i.name === name))
         await q.addIndex(table, cols, { name, unique: true });
     }
+    for (const [table, name, fields] of [
+      [
+        "home_handovers",
+        "handover_recipient_status",
+        ["property_id", "recipient_user_id", "status"],
+      ],
+      ["handover_fields", "handover_current_fields", ["property_id", "status"]],
+      ["private_home_plans", "private_plan_owner", ["user_id", "property_id"]],
+    ])
+      if (!(await q.showIndex(table)).some((index) => index.name === name))
+        await q.addIndex(table, fields, { name });
   },
   async down(q) {
     const [[row]] = await q.sequelize.query(
@@ -157,13 +236,12 @@ module.exports = {
         "Handover records exist; use a forward repair to preserve private records and receipts",
       );
     const [[protectedRows]] = await q.sequelize.query(
-      "SELECT COUNT(*) AS count FROM legacy_household_access",
+      "SELECT (SELECT COUNT(*) FROM legacy_household_access)+(SELECT COUNT(*) FROM property_record_audiences)+(SELECT COUNT(*) FROM handover_authorities)+(SELECT COUNT(*) FROM handover_operations) AS count",
     );
     if (Number(protectedRows.count))
       throw new Error(
         "Household privacy cutover exists; rollback requires a forward repair",
       );
-    await q.removeColumn("property_people", "access_revision");
     for (const t of [
       "handover_policy_state",
       "legacy_household_access",
@@ -177,5 +255,6 @@ module.exports = {
       "property_record_audiences",
     ])
       await q.dropTable(t);
+    await q.removeColumn("property_people", "access_revision");
   },
 };

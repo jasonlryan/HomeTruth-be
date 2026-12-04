@@ -9,7 +9,7 @@ const define = (name, fields) =>
       ...Object.fromEntries(
         Object.entries(fields).map(([name, definition]) => [
           name,
-          { ...definition, field:name },
+          { ...definition, field: name },
         ]),
       ),
     },
@@ -42,6 +42,12 @@ const Authority = define("handover_authorities", {
   revoked: { type: D.BOOLEAN, allowNull: false, defaultValue: false },
 });
 const Approval = define("handover_approvals", {
+  authority_kind: {
+    type: D.STRING(30),
+    allowNull: false,
+    defaultValue: "statement",
+  },
+  source_revision: { type: D.STRING(64), allowNull: true },
   field_id: integer,
   user_id: integer,
   recipient_user_id: integer,

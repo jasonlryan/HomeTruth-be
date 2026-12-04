@@ -63,7 +63,9 @@ async function atomic(userId, propertyId, operation, payload, work) {
   const fingerprint = hash({ ...payload, idempotencyKey: undefined });
   return db.transaction(async (t) => {
     // Serialise actor/home mutations before checking uniqueness and current authority.
-    await relation(userId, propertyId, t);
+    await User.findByPk(id(userId), { transaction: t, lock: t.LOCK.UPDATE });
+    if (!["withdraw", "retract"].includes(operation))
+      await relation(userId, propertyId, t);
     const where = {
       user_id: id(userId),
       property_id: id(propertyId),
@@ -120,12 +122,14 @@ async function documentFor(field, t) {
     return null;
   return doc;
 }
-async function render(field, t) {
-  const actors = await User.findAll({
-    where: { id: field.attribution_user_ids },
-    attributes: ["id", "first_name", "last_name"],
-    transaction: t,
-  });
+async function render(field, t, knownActors = null) {
+  const actors =
+    knownActors ||
+    (await User.findAll({
+      where: { id: field.attribution_user_ids },
+      attributes: ["id", "first_name", "last_name"],
+      transaction: t,
+    }));
   const result = {
     id: field.id,
     fieldRevisionId: field.id,
@@ -153,6 +157,19 @@ async function render(field, t) {
   } else if (field.evidence_source_id && (await documentFor(field, t)))
     result.verification = "owner_reported";
   return result;
+}
+async function renderMany(fields, t) {
+  if (!fields.length) return [];
+  const actors = await User.findAll({
+    where: {
+      id: [...new Set(fields.flatMap((field) => field.attribution_user_ids))],
+    },
+    attributes: ["id", "first_name", "last_name"],
+    transaction: t,
+  });
+  return (
+    await Promise.all(fields.map((field) => render(field, t, actors)))
+  ).filter(Boolean);
 }
 async function eligible(userId, propertyId, payload, t) {
   const r = await relation(userId, propertyId, t, true);
@@ -212,6 +229,26 @@ async function eligible(userId, propertyId, payload, t) {
       )
         fail(
           "A selected field requires its other attributed owner approval",
+          409,
+        );
+    }
+    if (f.kind === "document") {
+      const release = await Approval.findOne({
+        where: {
+          field_id: f.id,
+          user_id: id(userId),
+          recipient_user_id: id(payload.recipientUserId),
+          purpose: payload.purpose,
+          authority_kind: "document_release",
+          source_revision: f.source_revision,
+          relationship_id: r.id,
+          relationship_version: version(r),
+        },
+        transaction: t,
+      });
+      if (!release)
+        fail(
+          "Document controller and onward-release authority must be confirmed for this recipient and source version",
           409,
         );
     }
@@ -394,7 +431,7 @@ class HomeHandoverService {
       return {
         id: key,
         revision: 1,
-        fields: await Promise.all(fields.map((f) => render(f, t))),
+        fields: await renderMany(fields, t),
       };
     });
   }
@@ -404,7 +441,7 @@ class HomeHandoverService {
       return {
         recipientUserId: id(b.recipientUserId),
         purpose: b.purpose,
-        fields: await Promise.all(fields.map((f) => render(f, t))),
+        fields: await renderMany(fields, t),
         omitted: [],
         previewToken: hash([
           id(u),
@@ -548,9 +585,7 @@ class HomeHandoverService {
       return {
         id: offer.id,
         status: offer.status,
-        fields: (await Promise.all(fields.map((f) => render(f, t)))).filter(
-          Boolean,
-        ),
+        fields: (await renderMany(fields, t)).filter(Boolean),
       };
     });
   }
@@ -588,7 +623,7 @@ class HomeHandoverService {
           fail("Field not found", 404);
         await relation(b.recipientUserId, p, t);
         if (b.purpose !== "home_handover") fail("Unsupported purpose");
-        await Approval.findOrCreate({
+        const [approval] = await Approval.findOrCreate({
           where: {
             field_id: f.id,
             user_id: id(u),
@@ -598,6 +633,10 @@ class HomeHandoverService {
           defaults: { relationship_id: r.id, relationship_version: version(r) },
           transaction: t,
         });
+        await approval.update(
+          { relationship_id: r.id, relationship_version: version(r) },
+          { transaction: t },
+        );
         return { fieldRevisionId: f.id, approved: true };
       },
     );
@@ -617,6 +656,72 @@ class HomeHandoverService {
         if (!f) fail("Field not found", 404);
         await f.update({ status: "retracted" }, { transaction: t });
         return { fieldRevisionId: f.id, status: "retracted" };
+      },
+    );
+  }
+  static async releaseDocument(u, p, fieldId, b) {
+    return atomic(
+      u,
+      p,
+      "document_release",
+      { ...b, resourceId: id(fieldId) },
+      async (t) => {
+        const r = await relation(u, p, t, true);
+        const f = await Field.findOne({
+          where: {
+            id: id(fieldId),
+            property_id: id(p),
+            author_user_id: id(u),
+            kind: "document",
+            status: "current",
+          },
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        });
+        if (!f || !(await documentFor(f, t)))
+          fail("Current controlled document not found", 404);
+        await relation(b.recipientUserId, p, t);
+        if (
+          b.purpose !== "home_handover" ||
+          b.controller !== true ||
+          b.onwardAuthority !== true ||
+          b.thirdPartyReviewed !== true
+        )
+          fail(
+            "Unresolved source control or onward-release authority; share the statement only",
+            409,
+          );
+        const [release] = await Approval.findOrCreate({
+          where: {
+            field_id: f.id,
+            user_id: id(u),
+            recipient_user_id: id(b.recipientUserId),
+            purpose: b.purpose,
+          },
+          defaults: {
+            authority_kind: "document_release",
+            source_revision: f.source_revision,
+            relationship_id: r.id,
+            relationship_version: version(r),
+          },
+          transaction: t,
+        });
+        await release.update(
+          {
+            authority_kind: "document_release",
+            source_revision: f.source_revision,
+            relationship_id: r.id,
+            relationship_version: version(r),
+          },
+          { transaction: t },
+        );
+        return {
+          fieldRevisionId: f.id,
+          recipientUserId: id(b.recipientUserId),
+          purpose: b.purpose,
+          sourceRevision: f.source_revision,
+          releaseAuthorised: true,
+        };
       },
     );
   }
@@ -718,7 +823,7 @@ class HomeHandoverService {
       },
     );
   }
-  static async workspace(u, p) {
+  static async workspace(u, p, query = {}) {
     const r = await relation(u, p);
     const people = await PropertyPerson.findAll({
       where: { property_id: id(p), relationship_status: "active" },
@@ -735,6 +840,30 @@ class HomeHandoverService {
           attributes: ["id", "first_name", "last_name"],
         })
       : [];
+    const namedRecipient = query.recipientUserId
+      ? eligiblePeople.find(
+          (person) => person.user_id === id(query.recipientUserId),
+        )
+      : eligiblePeople.filter((person) => person.relationship_type === "buyer")
+            .length === 1
+        ? eligiblePeople.find((person) => person.relationship_type === "buyer")
+        : null;
+    if (query.recipientUserId && !namedRecipient)
+      fail("Eligible recipient not found", 404);
+    const allApprovals = await Approval.findAll({
+      where: {
+        recipient_user_id: eligiblePeople.map((person) => person.user_id),
+        purpose: "home_handover",
+      },
+    });
+    const validApproval = (approval) =>
+      people.some(
+        (person) =>
+          current(person) &&
+          person.user_id === approval.user_id &&
+          person.id === approval.relationship_id &&
+          version(person) === approval.relationship_version,
+      );
     const fields = await Field.findAll({
       where: { property_id: id(p), author_user_id: id(u), status: "current" },
       order: [["id", "ASC"]],
@@ -748,13 +877,59 @@ class HomeHandoverService {
           fields: [],
         });
       const shown = await render(f);
-      if (shown)
+      if (shown) {
+        const missing = f.attribution_user_ids.filter(
+          (actor) =>
+            actor !== id(u) &&
+            !allApprovals.some(
+              (approval) =>
+                approval.field_id === f.id &&
+                approval.user_id === actor &&
+                approval.recipient_user_id === namedRecipient?.user_id &&
+                validApproval(approval),
+            ),
+        );
+        const releasedRecipientUserIds = allApprovals
+          .filter(
+            (approval) =>
+              approval.field_id === f.id &&
+              approval.user_id === id(u) &&
+              approval.authority_kind === "document_release" &&
+              approval.source_revision === f.source_revision &&
+              validApproval(approval),
+          )
+          .map((approval) => approval.recipient_user_id);
         statements.get(f.statement_key).fields.push({
           ...shown,
-          eligible: f.attribution_user_ids.length === 1,
+          eligible: missing.length === 0,
           defaultSelected:
-            f.attribution_user_ids.length === 1 &&
-            ["work", "care"].includes(f.kind),
+            missing.length === 0 && ["work", "care"].includes(f.kind),
+          requiredApprovalUserIds: missing,
+          releasedRecipientUserIds,
+        });
+      }
+    }
+    const reviewFields = await Field.findAll({
+      where: { property_id: id(p), status: "current" },
+    });
+    const approvalRequests = [];
+    for (const field of reviewFields.filter(
+      (field) =>
+        field.author_user_id !== id(u) &&
+        field.attribution_user_ids.includes(id(u)),
+    )) {
+      const shown = await render(field);
+      if (shown)
+        approvalRequests.push({
+          field: shown,
+          approvedRecipientUserIds: allApprovals
+            .filter(
+              (approval) =>
+                approval.field_id === field.id &&
+                approval.user_id === id(u) &&
+                validApproval(approval),
+            )
+            .map((approval) => approval.recipient_user_id),
         });
     }
     const offers = await Offer.findAll({
@@ -782,6 +957,8 @@ class HomeHandoverService {
       },
     });
     return {
+      approvalRequests,
+      eligibilityRecipientUserId: namedRecipient?.user_id || null,
       hasHandoverAuthority: Boolean(authority),
       currentUserId: id(u),
       property: { id: id(p), label: address?.address_line_1 || `Home ${p}` },
@@ -806,6 +983,28 @@ class HomeHandoverService {
         status: x.status,
         senderId: x.sender_user_id,
         recipientId: x.recipient_user_id,
+      })),
+    };
+  }
+  static async plans(u, p) {
+    const plans = await Plan.findAll({
+      where: { user_id: id(u), property_id: id(p) },
+    });
+    const relationship = await PropertyPerson.findOne({
+      where: {
+        user_id: id(u),
+        property_id: id(p),
+        relationship_status: "active",
+      },
+    });
+    return {
+      plans: plans.map((plan) => ({
+        id: plan.id,
+        text: plan.text,
+        propertyId: plan.property_id,
+        private: true,
+        active:
+          current(relationship) && relationship.id === plan.relationship_id,
       })),
     };
   }
@@ -837,25 +1036,45 @@ class HomeHandoverService {
             (a) => a.id === r.id && a.version === version(r),
           )),
     );
-    return (await Promise.all(visible.map((f) => render(f)))).filter(Boolean);
+    return renderMany(visible);
   }
-  static async readableFields(u, p) {
-    const offers = await Offer.findAll({
-      where: {
-        property_id: id(p),
-        recipient_user_id: id(u),
-        status: "accepted",
-      },
+  static async readableFields(u, p, options = {}) {
+    const relationship = await relation(u, p);
+    const where = { property_id: id(p), status: "current" };
+    if (options.factIds) where.property_fact_id = options.factIds;
+    const fields = await Field.findAll({ where });
+    if (!fields.length) return [];
+    const links = await OfferField.findAll({
+      where: { field_id: fields.map((field) => field.id) },
     });
-    const fields = await this.currentRecordFields(u, p);
-    for (const o of offers) {
-      try {
-        fields.push(...(await this.read(u, p, o.id)).fields);
-      } catch (e) {
-        if (e.statusCode !== 404) throw e;
-      }
-    }
-    return [...new Map(fields.map((f) => [f.id, f])).values()];
+    const offers = links.length
+      ? await Offer.findAll({
+          where: {
+            id: [...new Set(links.map((link) => link.offer_id))],
+            property_id: id(p),
+            recipient_user_id: id(u),
+            status: "accepted",
+            recipient_relationship_id: relationship.id,
+            recipient_relationship_version: version(relationship),
+          },
+        })
+      : [];
+    const granted = new Set(
+      links
+        .filter((link) => offers.some((offer) => offer.id === link.offer_id))
+        .map((link) => link.field_id),
+    );
+    const visible = fields.filter(
+      (field) =>
+        granted.has(field.id) ||
+        field.author_user_id === id(u) ||
+        (["work", "care"].includes(field.kind) &&
+          field.household_relationships.some(
+            (a) =>
+              a.id === relationship.id && a.version === version(relationship),
+          )),
+    );
+    return renderMany(visible);
   }
 }
 HomeHandoverService.policy = { current, owner, version, hash };

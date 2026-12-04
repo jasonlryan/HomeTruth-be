@@ -193,6 +193,27 @@ test("explicit cost has attribution; file rights are independent and withdrawn s
   assert.equal(field.value.amount, 360);
   assert.equal(field.attributions[0].userId, 1);
   assert.equal(field.verification, "owner_reported");
+  const documentField = record.fields.find((x) => x.kind === "document");
+  await assert.rejects(f.offer([documentField.id]), { statusCode: 409 });
+  await assert.rejects(
+    f.service.releaseDocument(1, 10, documentField.id, {
+      idempotencyKey: "unknown-source-authority",
+      recipientUserId: 3,
+      purpose: "home_handover",
+      controller: false,
+      onwardAuthority: true,
+      thirdPartyReviewed: true,
+    }),
+    { statusCode: 409 },
+  );
+  await f.service.releaseDocument(1, 10, documentField.id, {
+    idempotencyKey: "source-release",
+    recipientUserId: 3,
+    purpose: "home_handover",
+    controller: true,
+    onwardAuthority: true,
+    thirdPartyReviewed: true,
+  });
   const documentOffer = await f.offer([
     record.fields.find((x) => x.kind === "document").id,
   ]);

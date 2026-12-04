@@ -21,9 +21,11 @@ function fixture() {
     PropertyPerson: { findOne: async () => relationship },
     LegacyAccess: { findOne: async () => snapshot },
     Audience: {
-      findOne: async ({ where }) =>
-        audiences.find((r) =>
-          Object.entries(where).every(([key, v]) => r[key] === v),
+      findAll: async ({ where }) =>
+        audiences.filter((r) =>
+          Object.entries(where).every(([key, v]) =>
+            Array.isArray(v) ? v.includes(r[key]) : r[key] === v,
+          ),
         ),
     },
   };

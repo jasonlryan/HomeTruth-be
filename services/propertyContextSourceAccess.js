@@ -28,7 +28,8 @@ module.exports = function propertyContextSourceAccess(
     options,
   );
   const cache = new Map();
-  let handoverFields = null;
+  const handoverFields = [];
+  const handoverPrepared = new Set();
   let HomeItem;
   let HomeItemEvidence;
   const recordsFor = (model) => {
@@ -109,11 +110,19 @@ module.exports = function propertyContextSourceAccess(
         : referenced("PropertyFact")
             .map((id) => lookup(PropertyFact, id))
             .filter(Boolean);
-    if (facts.some((f) => f.fact_namespace === "handover") && !handoverFields)
-      handoverFields = await require("./homeHandoverService").readableFields(
-        userId,
-        propertyId,
+    const handoverCandidates = facts.filter(
+      (f) => f.fact_namespace === "handover" && !handoverPrepared.has(f.id),
+    );
+    if (handoverCandidates.length) {
+      handoverFields.push(
+        ...(await require("./homeHandoverService").readableFields(
+          userId,
+          propertyId,
+          { factIds: handoverCandidates.map((f) => f.id) },
+        )),
       );
+      handoverCandidates.forEach((f) => handoverPrepared.add(f.id));
+    }
     const evidenceIds = [
       ...facts.map((fact) => fact.evidence_source_id),
       ...referenced("EvidenceSource"),
@@ -127,10 +136,17 @@ module.exports = function propertyContextSourceAccess(
       "source_type",
       "source_name",
       "source_access",
+      "createdAt",
+      "extracted_by_user_id",
     ]);
     const sources = evidenceIds
       .map((id) => lookup(EvidenceSource, id))
       .filter(Boolean);
+    await Promise.all([
+      household.prepare(facts, "PropertyFact"),
+      household.prepare(tasks, "PropertyTask"),
+      household.prepare(sources, "EvidenceSource"),
+    ]);
     const linkIds = [
       ...sources.map((source) => source.property_document_id),
       ...referenced("PropertyDocument"),
@@ -186,6 +202,11 @@ module.exports = function propertyContextSourceAccess(
     const documentReadable = source.property_document_id
       ? await canReadLink(source.property_document_id, source.user_document_id)
       : false;
+    if (
+      source.source_access === "property_reference" &&
+      !(await household.shared(source, "EvidenceSource"))
+    )
+      return null;
     return evidenceVisibility(source, documentReadable) ? source : null;
   }
 
@@ -231,6 +252,7 @@ module.exports = function propertyContextSourceAccess(
 
   async function task(record) {
     if (record.property_id !== propertyId) return false;
+    if (!(await household.shared(record, "PropertyTask"))) return false;
     const model = taskModel(record);
     if (!model)
       return (
@@ -269,6 +291,9 @@ module.exports = function propertyContextSourceAccess(
     evidence,
     prepare,
     itemBasis,
+    disclosure: (record) =>
+      handoverFields.find((field) => field.propertyFactId === record.id) ||
+      null,
     link: (record) => canReadLink(record.id, record.user_document_id),
   };
 };
