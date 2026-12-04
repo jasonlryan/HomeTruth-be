@@ -18,12 +18,12 @@ function namedItems(question, appliances) {
     names(item).some(name=>mentions(text,name)||mentions(shortText,name)) ||
     (kindFor(question) && kindFor(question)===kindFor(item.record.name) && qualifiers(item).some(name=>mentions(shortText,name))));
 }
-function removeItemName(question, itemName) {
+function removeItemName(question, itemName, itemRoom) {
   let text=String(question);
   for(const name of names({record:{name:itemName}}).sort((a,b)=>b.length-a.length)) {
     text=text.replace(new RegExp('\\b'+name.split(' ').join('\\s+')+'\\b','gi'),' ');
   }
-  const qualified=qualifiers({record:{name:itemName}});
+  const qualified=qualifiers({record:{name:itemName,room:itemRoom}});
   if(kindFor(question)===kindFor(itemName) && qualified.some(name=>mentions(withoutRoom(question),name))) {
     for(const name of qualified) text=text.replace(new RegExp('\\b'+name.split(' ').join('\\s+')+'\\b','gi'),' ');
     text=withoutApplianceKind(text).replace(/\broom\b/gi,' ');

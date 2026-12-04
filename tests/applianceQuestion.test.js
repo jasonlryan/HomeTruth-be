@@ -215,3 +215,9 @@ test('qualified kind synonyms retain ambiguity when two accessible washers share
  const result=await f.service.resolve(7,8,{question:'Get the manual for the washer in the utility room',itemId:1,itemSelection:'context'});
  assert.equal(result.status,'choose_item');assert.deepEqual(result.choices.map(item=>item.id),[1,2]);assert.deepEqual(f.calls,[]);
 });
+
+test('a recorded room also scopes a generically named washer and remains context for extraction',async()=>{
+ const f=twoWashers();f.utility.record.name='Washing machine';f.utility.record.room='Utility room';
+ const result=await f.service.resolve(7,8,{question:'How do I clean the detergent drawer on the washer in the utility room?',itemId:1,itemSelection:'context'});
+ assert.equal(result.itemId,2);assert.equal(result.status,'ready');assert.equal(result.answer.statements.length,1);
+});

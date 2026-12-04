@@ -147,6 +147,7 @@ module.exports=function({items,resolve=resolveManual,fetchPdf=download,parse=par
     const {text,pages,sections,referenceSaveSupported,...citation}=source;
     source.identity=identity;
     source.itemName=item.record.name;
+    source.itemRoom=item.record.room;
     const result=isManualRequest(question)?null:await answer(question,source);
     await revalidate();
     return {...base,status:result?.statements.length===0?'unsupported':'ready',source:citation,answer:result,
