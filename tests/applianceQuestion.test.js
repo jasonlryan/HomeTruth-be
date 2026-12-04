@@ -188,3 +188,12 @@ test('literal manual request returns source with no instruction synthesis or aut
  assert.equal(result.itemId,2);assert.equal(result.status,'ready');assert.equal(result.answer,null);
  assert.equal(result.source.manualUrl,link.manualUrl);assert.equal(result.saveReference.manualUrl,link.manualUrl);
 });
+
+test('a stale third appliance never wins over two explicitly named accessible peers',async()=>{
+ const f=twoWashers(),third={...row(),id:3,record:{...row().record,name:'Garage washing machine',identity:{brand:'Bosch',model:'WAN99999GB'}}};
+ f.items.list=async()=>[f.kitchen,f.utility,third];
+ const question='Get the manual for my Kitchen washing machine and Utility washing machine';
+ const result=await f.service.resolve(7,8,{itemId:3,question});
+ assert.equal(result.status,'choose_item');assert.deepEqual(result.choices.map(item=>item.id),[1,2]);assert.deepEqual(f.calls,[]);
+ assert.equal((await f.service.resolve(7,8,{itemId:2,question})).itemId,2);
+});

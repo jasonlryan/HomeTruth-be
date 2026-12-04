@@ -67,7 +67,7 @@ module.exports=function({items,resolve=resolveManual,fetchPdf=download,parse=par
     let selected=payload.itemId ? appliances.find(item=>item.id===payload.itemId) : null;
     if(payload.itemId && !selected) throw new ItemError('Appliance not found in this home.',404);
     const named=namedItems(question,appliances);
-    if(named.length>1 && !selected) return {status:'choose_item',question,choices:named.map(item=>({id:item.id,name:item.record.name,room:item.record.room,identity:item.record.identity}))};
+    if(named.length>1 && !named.some(item=>item.id===selected?.id)) return {status:'choose_item',question,choices:named.map(item=>({id:item.id,name:item.record.name,room:item.record.room,identity:item.record.identity}))};
     if(named.length===1) {
       if(payload.searchConfirmation && payload.itemId!==named[0].id) throw new ItemError('The appliance changed. Review it before confirming a search.',409);
       selected=named[0];
