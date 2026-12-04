@@ -2,7 +2,7 @@ const OpenAI = require('openai');
 const env = require('../config/env');
 
 const openai = new OpenAI({ 
-  apiKey: env.ai.OpenAIKey
+  apiKey: process.env.OPENAI_EMBEDDINGS_API_KEY || env.ai.OpenAIKey
 });
 
 class OpenAIEmbeddingService {

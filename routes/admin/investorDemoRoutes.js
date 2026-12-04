@@ -2,12 +2,16 @@ const router = require("express").Router();
 const { QueryTypes } = require("sequelize");
 const db = require("../../config/database");
 const auth = require("../../Middleware/authMiddleware");
+const { assertDemoTarget } = require("../../scripts/investor-demo/target");
+const { projectDirectory } = require("../../scripts/investor-demo/project-state");
 const checkRole = require("../../Middleware/checkRole");
 
 router.use((req, res, next) => {
   const config = db.config;
-  if (config.database !== "hometruth_investor_demo" || config.username !== "investor_demo" ||
-      config.host !== "127.0.0.1" || Number(config.port) !== 3360) return res.sendStatus(404);
+  try {
+    assertDemoTarget({ ...process.env, DB_NAME: config.database, DB_USER: config.username,
+      DB_HOST: config.host, DB_PORT: String(config.port), DB_PASSWORD: config.password });
+  } catch { return res.sendStatus(404); }
   next();
 });
 router.use(auth, checkRole(["admin"]));
@@ -101,13 +105,15 @@ router.get(["/portfolio/:id","/portfolio/:id/ledger/export"], async (req, res, n
 });
 
 const fs = require("node:fs/promises");
-const snapshot = require("node:path").join(__dirname,"../../.investor-demo/knowledge.json");
+const path = require("node:path");
 let cachedKnowledge;
 async function knowledge() {
+  // Resolve only after the demo-target middleware accepts the request.
+  const snapshot = path.join(projectDirectory(path.join(__dirname,"../.."), process.env.COMPOSE_PROJECT_NAME), "knowledge.json");
   const stat = await fs.stat(snapshot);
-  if (cachedKnowledge?.mtime !== stat.mtimeMs) {
+  if (cachedKnowledge?.path !== snapshot || cachedKnowledge?.mtime !== stat.mtimeMs) {
     const records = JSON.parse(await fs.readFile(snapshot,"utf8"));
-    cachedKnowledge = {mtime:stat.mtimeMs,records};
+    cachedKnowledge = {path:snapshot,mtime:stat.mtimeMs,records};
   }
   return cachedKnowledge.records;
 }
