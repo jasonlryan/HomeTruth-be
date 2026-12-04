@@ -1,12 +1,12 @@
 # Local investor demo data
 
-From the backend checkout, run `bash scripts/investor-demo/setup.sh` with Docker Compose, Node dependencies and OpenSSL installed. The script starts its own MySQL service on loopback port 3360, applies this checkout’s ordinary migrations, and seeds one transaction. To rebuild the synthetic database, run `bash scripts/investor-demo/setup.sh reset`. Stop any demo API before resetting. A second seed on populated data refuses to overwrite it.
+From the backend checkout, run `bash scripts/investor-demo/setup.sh` with Docker Compose, Node dependencies and OpenSSL installed. The script starts its own MySQL service on loopback port 3360 and Qdrant v1.18.0 on loopback port 6360, applies this checkout’s ordinary migrations, and seeds one transaction. To rebuild the synthetic database, run `bash scripts/investor-demo/setup.sh reset`. Stop any demo API before resetting. A second seed on populated data refuses to overwrite it.
 
 Connection settings and generated Maya/Admin passwords are in the ignored, private `.investor-demo/local.env`. The fixture accounts are maya.demo@example.invalid and admin.demo@example.invalid. The other Brighton portfolio users have no distributed password. No payment or mail APIs are invoked. Use a separate demo API/working directory, upload store and Qdrant collections when attaching the frontend; do not point a demo API at the working database or search index.
 
-Brighton v1 originates from the styleguide’s fabricated Brighton address list and John Doe ledger. Stable source keys use properties.source_ref. The investor_demo portfolio_record facts preserve the original property type, listed document names and demo provenance. Ledger entries retain source dates, amounts, vendors and payment states. Listed documents have no invented binaries or vectors. Maya’s PDFs are parsed into private document records; vector indexing is a separate app operation. The manufacturer manual is downloaded from Bosch and hash-checked, outside Git. The schema fingerprint covers table definitions, keys and constraints and excludes next auto-increment values.
+Brighton v1 originates from the styleguide’s fabricated Brighton address list and John Doe ledger. Stable source keys use properties.source_ref. The investor_demo portfolio_record facts preserve the original property type, listed document names and demo provenance. Ledger entries retain source dates, amounts, vendors and payment states. Listed documents have no invented binaries or vectors. Maya’s PDFs are parsed into private document records; vector indexing is a separate explicit rebuild operation. The manufacturer manual is downloaded from Bosch and hash-checked, outside Git. The schema fingerprint covers table definitions, keys and constraints and excludes next auto-increment values.
 
-Start the isolated product API with `bash scripts/investor-demo/start-api.sh`. It listens on 127.0.0.1:8360 and uses a fresh signing secret on each start. Run `node scripts/investor-demo/verify-api.js` against that process to check real login, admin-only access, portfolio totals, plan filters, dataset boundaries and John’s ledger. Configure the investor frontend proxy to use port 8360. This launcher is for the Data Room rehearsal. External integrations are disabled and vector retrieval requires a separately provisioned local index.
+Start the isolated product API with `bash scripts/investor-demo/start-api.sh`. It listens on 127.0.0.1:8360 and uses a fresh signing secret on each start. Run `node scripts/investor-demo/verify-api.js` against that process to check real login, admin-only access, portfolio totals, plan filters, dataset boundaries and John’s ledger. Configure the investor frontend proxy to use port 8360. This launcher is for the Data Room rehearsal. External integrations are disabled. Compose provides persistent Qdrant storage; populate its demo-only collections with the explicit index rebuild command below.
 
 To refresh the private knowledge snapshot, run `node scripts/investor-demo/import-knowledge.js /absolute/path/to/styleguide` once. It reads only the shared knowledge index, checks both namespaces against their source record counts and atomically saves the text to the ignored .investor-demo directory. The admin reader searches this snapshot locally and works with the Styleguide stopped. Preserve .investor-demo when switching to a main checkout (the document rows also point at this demo’s storage directory).
 
@@ -213,3 +213,84 @@ operating-text checks. No answer request automatically writes a document, an
 appliance association or a retrieval point. Keeping a supported official
 reference, or importing a strict specialist candidate, remains a separate
 explicit save action. Source URLs and runtime selection are server-owned.
+
+
+## KAN-45 isolated search rebuild
+
+Keep the active default demo running. Use a separate Compose namespace and three
+separate loopback ports for a rehearsal:
+
+```sh
+export COMPOSE_PROJECT_NAME=hometruth-investor-demo-kan45
+export DEMO_DB_PORT=3385 DEMO_QDRANT_PORT=6385 DEMO_API_PORT=8385
+bash scripts/investor-demo/setup.sh
+# Import the shared snapshot once, using a Styleguide checkout with the source credentials.
+node scripts/investor-demo/import-knowledge.js /absolute/path/to/styleguide
+# Explicitly provision the demo-only collections using the approved embeddings key:
+# Set INVESTOR_DEMO_EMBEDDINGS_KEY privately in the shell; never print or commit it.
+node scripts/investor-demo/index-demo.js
+bash scripts/investor-demo/start-api.sh
+# In another shell with the same project/port exports:
+node scripts/investor-demo/verify-demo-search.js
+```
+
+The importer reads the shared `general` and `urls` namespaces. The full snapshot
+is a private input. For an offline-source rebuild, copy the approved
+`knowledge.json` export into the selected project state directory in place of the
+import step. The repository includes the Brighton and Maya seed fixtures.
+Indexing and semantic queries still require access to the embedding provider.
+Run the index command a second time on the same inputs to verify zero embedding
+requests and unchanged collection counts.
+
+Alternate names must begin `hometruth-investor-demo-`. The ports must be pairwise
+distinct and none may use the default suite ports 3360, 6360 or 8360. The default
+project retains its existing ports, private `.investor-demo/local.env` and storage.
+The admin knowledge reader and `import-knowledge.js` use the same checked project
+directory, and missing alternate knowledge never falls back to the default snapshot.
+Alternate credentials and files live under
+`.investor-demo/projects/<COMPOSE_PROJECT_NAME>/`; database and Qdrant volumes are
+scoped by that project. Saved settings reject conflicting requested DB/search
+ports. `verify-demo-search.js` uses `COMPOSE_PROJECT_NAME`, `DEMO_API_PORT` and that
+same private state. Run commands from the same backend checkout so manifests,
+credentials and stored document paths remain consistent.
+
+`setup.sh reset` deletes both database and Qdrant volumes **only for the selected
+project**. Stop that project's API first. Keep the alternate exports above when
+resetting the rehearsal; do not reset the default project to recover alternate
+data. `--partner-evidence` remains restricted to the existing default partner
+fixture, whose own scripts retain their fixed-target guards.
+
+`INVESTOR_DEMO_EMBEDDINGS_KEY` is mapped to `OPENAI_EMBEDDINGS_API_KEY` by the API
+launcher. The embedding service uses it in preference to the ordinary OpenAI key;
+generative calls remain disabled with `OPENAI_API_KEY=demo-disabled` unless
+`--live-manual` is explicitly supplied with `INVESTOR_DEMO_OPENAI_KEY`. Indexing
+may make paid embedding calls; setting the separate key does not authorise
+manufacturer lookup or general generated answers. The index rebuild and search
+verification are separate from setup and must succeed before claiming retrieval
+is ready. Qdrant's dedicated named volume survives ordinary container restarts.
+
+Setup requires Docker Compose, backend Node dependencies, OpenSSL, curl and the
+three versioned PDF fixtures. Starting the full API also requires `agent-runtime`
+dependencies. The Bosch manual is downloaded over HTTPS and checked against its
+pinned SHA-256 before seeding; offline rehearsal needs an already verified copy at
+`<project state>/storage/bosch-WAN28281GB.pdf`. The seed rechecks its checksum. A
+populated database is intentionally not reseeded in place.
+
+### Existing standalone Qdrant: preserve its volume
+
+The current default instance is a standalone container named
+`hometruth-investor-demo-qdrant`, serving 6360, with volume
+`hometruth-investor-demo_qdrant-data` mounted at `/qdrant/storage`. Starting the
+new default Compose Qdrant while that container is running will fail to bind
+6360. Do not remove its volume or attempt to run two Qdrant instances against it.
+
+Adoption requires a deliberate maintenance window: stop the default API, inspect
+and back up the existing Qdrant volume/snapshots, confirm the actual volume name
+and compatible v1.18.0 image, then stop the standalone container without deleting
+its volume. Use a reviewed Compose override declaring `qdrant-data` as `external: true`
+with `name: hometruth-investor-demo_qdrant-data` for adoption. This preserves the
+existing volume ownership instead of relabelling or recreating it. Verify the
+rendered configuration and resulting mount before starting Compose Qdrant. Leave the stopped standalone container available for rollback,
+and verify collections, point counts and retrieval before resuming the API.
+Never run `down --volumes` during adoption. This task does not perform adoption
+or stop the live instance; the alternate project avoids its name, port and volume.

@@ -4,12 +4,12 @@ const fs = require("node:fs/promises");
 const crypto = require("node:crypto");
 const mysql = require("mysql2/promise");
 const expected = require("./fixtures/brighton-addresses.json");
+const { assertDemoTarget } = require("./target");
 const ledger = require("./fixtures/john-doe-ledger.json");
 
 async function verify() {
   const e = process.env;
-  assert.equal(e.DB_HOST,"127.0.0.1");
-  assert.equal(e.DB_NAME,"hometruth_investor_demo");
+  assertDemoTarget(e);
   const db = await mysql.createConnection({host:e.DB_HOST,port:Number(e.DB_PORT),database:e.DB_NAME,user:e.DB_USER,password:e.DB_PASSWORD});
   try {
     const [rows] = await db.query(`

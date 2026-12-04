@@ -3,9 +3,11 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { createRequire } = require("node:module");
+const { projectDirectory } = require("./project-state");
 const dotenv = require("dotenv");
 
 async function main() {
+  const dir = projectDirectory(path.join(__dirname,"../.."), process.env.COMPOSE_PROJECT_NAME);
   if (!process.argv[2]) throw new Error("Provide the Styleguide checkout path");
   const root = path.resolve(process.argv[2]);
   const sourceRequire = createRequire(path.join(root, "package.json"));
@@ -45,7 +47,6 @@ async function main() {
   }
   const documents = Array.from(docs.values()).sort((a,b)=>a.name.localeCompare(b.name));
   for (const doc of documents) doc.chunks.sort((a,b)=>a.order-b.order || a.id.localeCompare(b.id,undefined,{numeric:true}));
-  const dir = path.join(__dirname,"../../.investor-demo");
   await fs.mkdir(dir,{recursive:true,mode:0o700});
   const tmp = path.join(dir,"knowledge-" + randomUUID() + ".tmp");
   await fs.writeFile(tmp,JSON.stringify(documents),{mode:0o600});

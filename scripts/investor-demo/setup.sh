@@ -3,15 +3,20 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root="$PWD"
 dir="$root/scripts/investor-demo"
-state="$root/.investor-demo"
+source "$dir/demo-env.sh"
 umask 077
 mkdir -p "$state/storage"
-envfile="$state/local.env"
 if [[ ! -e "$envfile" ]]; then
+  DEMO_DB_PORT="${DEMO_DB_PORT:-3360}"
+  DEMO_QDRANT_PORT="${DEMO_QDRANT_PORT:-6360}"
+  validate_demo_ports
   tmp=$(mktemp "$state/credentials.XXXXXX")
   {
     echo DB_HOST=127.0.0.1
-    echo DB_PORT=3360
+    echo "DB_PORT=$DEMO_DB_PORT"
+    echo "DEMO_DB_PORT=$DEMO_DB_PORT"
+    echo "DEMO_QDRANT_PORT=$DEMO_QDRANT_PORT"
+    echo "COMPOSE_PROJECT_NAME=$project"
     echo DB_USER=investor_demo
     echo DB_NAME=hometruth_investor_demo
     echo "DB_PASSWORD=$(openssl rand -hex 32)"
@@ -21,16 +26,12 @@ if [[ ! -e "$envfile" ]]; then
   ln "$tmp" "$envfile" || { echo "Concurrent setup; retry." >&2; exit 1; }
   rm "$tmp"
 fi
-set -a
-source "$envfile"
-set +a
-[[ "$DB_NAME" == hometruth_investor_demo && "$DB_USER" == investor_demo && "$DB_HOST" == 127.0.0.1 && "$DB_PORT" == 3360 ]] || { echo 'Unexpected demo target' >&2; exit 1; }
-export DEMO_STORAGE="$state/storage"
-compose=(docker compose --project-name hometruth-investor-demo --env-file "$envfile" -f "$dir/compose.yaml")
+load_demo_settings
+compose=(docker compose --project-name "$project" --env-file "$envfile" -f "$dir/compose.yaml")
 case "${1:-seed}" in
   seed) ;;
   reset)
-    # Only this fixed Compose project and its private MySQL volume are reset.
+    # Only the selected project and its private database/search volumes are reset.
     "${compose[@]}" down --volumes
     ;;
   *) echo "Usage: $0 [seed|reset]" >&2; exit 2 ;;
@@ -38,6 +39,8 @@ esac
 "${compose[@]}" up -d --wait
 # Verify the local port belongs to this project before running any migration.
 [[ "$("${compose[@]}" port mysql 3306)" == "127.0.0.1:$DB_PORT" ]]
+[[ "$("${compose[@]}" port qdrant 6333)" == "127.0.0.1:$DEMO_QDRANT_PORT" ]]
+node -e 'const url="http://127.0.0.1:"+process.env.DEMO_QDRANT_PORT+"/readyz";(async()=>{for(let i=0;i<60;i++){try{if((await fetch(url)).ok)return;}catch{}await new Promise(r=>setTimeout(r,1000));}throw Error("Demo Qdrant is not ready")})().catch(e=>{console.error(e.message);process.exitCode=1})'
 export APP_ENV=test
 npm run db:migrate
 manual="$DEMO_STORAGE/bosch-WAN28281GB.pdf"

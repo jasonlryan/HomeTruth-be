@@ -6,10 +6,10 @@ const crypto = require("node:crypto");
 const mysql = require("mysql2/promise");
 const bcrypt = require("bcryptjs");
 const pdfParse = require("pdf-parse");
+const { assertDemoTarget } = require("./target");
 const portfolio = require("./fixtures/brighton-addresses.json");
 const ledger = require("./fixtures/john-doe-ledger.json");
 
-const dbName = "hometruth_investor_demo";
 const dataset = "brighton-demo";
 const manualUrl = "https://media3.bosch-home.com/Documents/9001551191_B.pdf";
 const manualDigest = "0a16c42ca9930e5511a7c163986b84c2bb73b653fde14da810b5270659268845";
@@ -85,9 +85,9 @@ async function insertPortfolio(db) {
 
 async function main() {
   const e = process.env;
-  if (e.DB_NAME !== dbName || e.DB_HOST !== "127.0.0.1" || e.DB_USER !== "investor_demo" || !e.DB_PASSWORD ||
-      e.DB_PORT !== "3360" || !e.MAYA_PASSWORD || !e.ADMIN_PASSWORD || !e.DEMO_STORAGE || !path.isAbsolute(e.DEMO_STORAGE)) {
-    throw new Error("Expected dedicated local investor demo settings. See the README.");
+  assertDemoTarget(e);
+  if (!e.MAYA_PASSWORD || !e.ADMIN_PASSWORD || !e.DEMO_STORAGE || !path.isAbsolute(e.DEMO_STORAGE)) {
+    throw new Error("Expected private demo storage and credentials");
   }
   const db = await mysql.createConnection({host:e.DB_HOST,port:Number(e.DB_PORT),user:e.DB_USER,password:e.DB_PASSWORD,database:e.DB_NAME});
   try {
