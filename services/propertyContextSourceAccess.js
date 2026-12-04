@@ -1,3 +1,5 @@
+const evidenceVisibility = require("./propertyEvidenceVisibility");
+const factVisibility = require("./propertyFactVisibility");
 const { EvidenceSource, PropertyDocument, PropertyFact, PropertyAddress, UserDocument } = require('../models');
 const { Op } = require('sequelize');
 
@@ -32,13 +34,13 @@ module.exports = function propertyContextSourceAccess(userId, propertyId, option
     }
     const referenced = name => tasks.filter(task => taskModel(task) === name).map(task => task.source_id);
     await Promise.all([
-      fetch(PropertyFact, referenced('PropertyFact'), { property_id: propertyId }, ['id', 'property_id', 'is_current', 'evidence_source_id', 'created_from']),
+      fetch(PropertyFact, referenced('PropertyFact'), { property_id: propertyId }, ['id', 'property_id', 'is_current', 'evidence_source_id', 'created_from', 'source_access']),
       ...(HomeItem ? [fetch(HomeItem, referenced('HomeItem'), { property_id: propertyId }, ['id', 'property_id', 'record', 'archived'])] : []),
       fetch(PropertyAddress, referenced('PropertyAddress'), { property_id: propertyId, is_current: true }, ['id']),
     ]);
     const facts = kind === 'fact' ? records : referenced('PropertyFact').map(id => lookup(PropertyFact, id)).filter(Boolean);
     const evidenceIds = [...facts.map(fact => fact.evidence_source_id), ...referenced('EvidenceSource'), ...(kind === 'evidence' ? records.map(record => record.id) : [])];
-    await fetch(EvidenceSource, evidenceIds, { property_id: propertyId }, ['id', 'property_id', 'property_document_id', 'user_document_id', 'source_type', 'source_name']);
+    await fetch(EvidenceSource, evidenceIds, { property_id: propertyId }, ['id', 'property_id', 'property_document_id', 'user_document_id', 'source_type', 'source_name', 'source_access']);
     const sources = evidenceIds.map(id => lookup(EvidenceSource, id)).filter(Boolean);
     const linkIds = [...sources.map(source => source.property_document_id), ...referenced('PropertyDocument'), ...(kind === 'link' ? records.map(record => record.id) : [])];
     await fetch(PropertyDocument, linkIds, { property_id: propertyId, is_active: true }, ['id', 'user_document_id']);
@@ -58,21 +60,15 @@ module.exports = function propertyContextSourceAccess(userId, propertyId, option
   async function evidence(id) {
     const source = lookup(EvidenceSource, id);
     if (!source) return null;
-    if (source.property_document_id) {
-      return await canReadLink(source.property_document_id, source.user_document_id) ? source : null;
-    }
-    // SET NULL on deletion erases the original association. A replacement link
-    // to the same upload must not resurrect an old private-derived value.
-    if (source.user_document_id || ['user_document', 'ai_extraction'].includes(source.source_type)) return null;
-    return source;
+    const documentReadable = source.property_document_id
+      ? await canReadLink(source.property_document_id, source.user_document_id) : false;
+    return evidenceVisibility(source, documentReadable) ? source : null;
   }
 
   async function fact(record) {
     if (!record || record.property_id !== propertyId || !record.is_current) return false;
-    if (record.evidence_source_id) return Boolean(await evidence(record.evidence_source_id));
-    // Extraction without surviving provenance is ambiguous, even if a FK was
-    // cleared. Explicit manual/system facts remain property records.
-    return !['ocr', 'ai'].includes(record.created_from);
+    const sourceReadable = record.evidence_source_id ? Boolean(await evidence(record.evidence_source_id)) : false;
+    return factVisibility(record, sourceReadable);
   }
 
   function itemBasis(record, basis) {

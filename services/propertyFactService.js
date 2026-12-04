@@ -1,6 +1,8 @@
 const sourceAccess = require("./propertyContextSourceAccess");
+const factOrigin = require("./propertyFactOrigin");
 const hasCurrentReadPermission = require("./propertyReadPermission");
 const sequelize = require("../config/database");
+const { Op } = require("sequelize");
 const {
   EvidenceSource,
   PropertyDocument,
@@ -430,6 +432,8 @@ class PropertyFactService {
         property_id: normalizedPropertyId,
         property_document_id: propertyDocumentId,
         user_document_id: userDocumentId,
+        source_access: factOrigin.deliberateEvidence({...evidencePayload,
+          property_document_id: propertyDocumentId, user_document_id: userDocumentId}),
         extracted_by_user_id: userId,
       },
       { transaction: options.transaction }
@@ -486,13 +490,26 @@ class PropertyFactService {
       }
 
       if (factPayload.is_current) {
-        await PropertyFact.update(
+        const candidates = await PropertyFact.findAll({
+          where: {
+            property_id: normalizedPropertyId,
+            fact_namespace: factPayload.fact_namespace,
+            fact_type: factPayload.fact_type,
+            is_current: true,
+          },
+          transaction,
+          lock: transaction.LOCK?.UPDATE,
+        });
+        const replacementAccess = sourceAccess(userId, normalizedPropertyId, {transaction});
+        await replacementAccess.prepare(candidates, "fact");
+        const visible = await Promise.all(candidates.map(fact => replacementAccess.fact(fact)));
+        const replaceableIds = candidates.filter((fact, index) => visible[index]).map(fact => fact.id);
+        if (replaceableIds.length) await PropertyFact.update(
           { is_current: false },
           {
             where: {
+              id: {[Op.in]: replaceableIds},
               property_id: normalizedPropertyId,
-              fact_namespace: factPayload.fact_namespace,
-              fact_type: factPayload.fact_type,
               is_current: true,
             },
             transaction,
@@ -505,6 +522,7 @@ class PropertyFactService {
           ...factPayload,
           property_id: normalizedPropertyId,
           evidence_source_id: evidenceSourceId,
+          source_access: factOrigin.deliberateFact({...factPayload, evidence_source_id: evidenceSourceId}),
           created_by_user_id: userId,
         },
         { transaction }

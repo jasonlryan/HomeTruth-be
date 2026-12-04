@@ -7,7 +7,7 @@ const vm = require('node:vm');
 function load(file, dependencies) {
   const module = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${fs.readFileSync(path.join(__dirname, '..', file), 'utf8')}\n})`, { console })(
-    name => dependencies[name] || (name === "./propertyReadPermission" ? require("../services/propertyReadPermission") : require(name)), module, module.exports);
+    name => dependencies[name] || (name === "./propertyReadPermission" ? require("../services/propertyReadPermission") : name === "./propertyFactVisibility" ? require("../services/propertyFactVisibility") : name === "./propertyEvidenceVisibility" ? require("../services/propertyEvidenceVisibility") : require(name)), module, module.exports);
   return module.exports;
 }
 
@@ -18,8 +18,8 @@ function fixture() {
     PropertyAddress: [{ id: 2, property_id: 10, is_current: true }],
     PropertyDocument: [{ id: 20, property_id: 10, user_document_id: 30, is_active: true }],
     UserDocument: [{ id: 30, user_id: 7, is_active: true, name: 'Private survey title' }],
-    EvidenceSource: [{ id: 40, property_id: 10, property_document_id: 20, user_document_id: 30, source_type: 'user_document', source_name: 'Private evidence name' }],
-    PropertyFact: [{ id: 50, property_id: 10, is_current: true, evidence_source_id: 40, created_from: 'manual', fact_namespace: 'risk', fact_type: 'known_issue', display_value: 'Private roof value' }],
+    EvidenceSource: [{ id: 40, property_id: 10, property_document_id: 20, user_document_id: 30, source_type: 'user_document', source_access: 'private_document', source_name: 'Private evidence name' }],
+    PropertyFact: [{ id: 50, property_id: 10, is_current: true, evidence_source_id: 40, source_access: 'source_required', created_from: 'manual', fact_namespace: 'risk', fact_type: 'known_issue', display_value: 'Private roof value' }],
     PropertyTask: [{ id: 60, property_id: 10, status: 'open', source_type: 'manual', source_model: 'EvidenceSource', source_id: 40, title: 'Private roof action', recommended_action: 'Private contractor detail' }],
   };
   const inKey = Symbol('in');
@@ -105,9 +105,9 @@ test('original association supports legacy missing upload ID but mismatched task
 
 test('unsourced property records and scoped manual evidence remain readable', async () => {
   const { rows, context } = fixture();
-  rows.PropertyFact.push({ id: 51, property_id: 10, is_current: true, created_from: 'manual', display_value: 'Home construction year' });
+  rows.PropertyFact.push({ id: 51, property_id: 10, is_current: true, source_access: 'property_shared', created_from: 'manual', display_value: 'Home construction year' });
   rows.PropertyTask.push({ id: 61, property_id: 10, status: 'open', source_type: 'rule', title: 'Add property details' });
-  Object.assign(rows.EvidenceSource[0], { property_document_id: null, user_document_id: null, source_type: 'manual' });
+  Object.assign(rows.EvidenceSource[0], { property_document_id: null, user_document_id: null, source_type: 'manual', source_access: 'property_reference' });
   const result = await context();
   for (const text of ['Home construction year', 'Add property details', 'Private roof value']) assert.ok(result.contextText.includes(text));
 });
@@ -125,7 +125,7 @@ test('inaccessible rows do not consume fact and action context limits', async ()
   const { rows, context } = fixture(); rows.PropertyDocument[0].is_active = false;
   rows.PropertyFact = Array.from({ length: 30 }, (_, i) => ({ ...rows.PropertyFact[0], id: 100 + i }));
   rows.PropertyTask = Array.from({ length: 30 }, (_, i) => ({ ...rows.PropertyTask[0], id: 200 + i }));
-  rows.PropertyFact.push({ id: 500, property_id: 10, is_current: true, created_from: 'manual', display_value: 'Readable later fact' });
+  rows.PropertyFact.push({ id: 500, property_id: 10, is_current: true, source_access: 'property_shared', created_from: 'manual', display_value: 'Readable later fact' });
   rows.PropertyTask.push({ id: 600, property_id: 10, status: 'open', source_type: 'system', title: 'Readable later action' });
   const result = await context({ propertyFacts: 1, propertyTasks: 1 });
   assert.ok(result.contextText.includes('Readable later fact'));
@@ -145,4 +145,19 @@ test('distinct private sources resolve in bounded dependency batches rather than
   assert.equal(calls.filter(call => call.name === 'EvidenceSource').length, 1);
   assert.equal(calls.filter(call => call.name === 'PropertyDocument').length, 2); // context listing plus dependency batch
   assert.equal(calls.filter(call => call.name === 'UserDocument').length, 2);
+});
+
+test('Ask never promotes deleted manual-derived or unknown facts into shared context', async () => {
+  const f=fixture();
+  f.rows.PropertyTask[0]={id:60,property_id:10,status:'open',source_model:'PropertyFact',source_id:50,title:'Private roof action'};
+  f.rows.PropertyFact.push({id:51,property_id:10,is_current:true,source_access:'property_shared',created_from:'manual',display_value:'Deliberately shared declaration'});
+  f.rows.PropertyFact.push({id:52,property_id:10,is_current:true,source_access:'unknown',created_from:'manual',display_value:'Ambiguous secret'});
+  assert.ok((await f.context()).contextText.includes('Private roof value'));
+  f.rows.PropertyFact[0].evidence_source_id=null;
+  f.rows.EvidenceSource.splice(0);
+  for(let retry=0;retry<2;retry++) {
+    const answer=await f.context();
+    assert.ok(answer.contextText.includes('Deliberately shared declaration'));
+    for(const value of ['Private roof value','Private roof action','Ambiguous secret']) assert.equal(answer.contextText.includes(value),false);
+  }
 });

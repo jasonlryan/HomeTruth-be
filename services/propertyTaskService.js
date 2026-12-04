@@ -451,7 +451,7 @@ const buildFactTasks = (propertyId, facts) => {
   return tasks;
 };
 
-const loadTaskInputs = async (propertyId, options = {}) => {
+const loadTaskInputs = async (userId, propertyId, options = {}) => {
   const [property, currentAddress, links, facts] = await Promise.all([
     Property.findByPk(propertyId, { transaction: options.transaction }),
     PropertyAddress.findOne({
@@ -493,11 +493,17 @@ const loadTaskInputs = async (propertyId, options = {}) => {
     document: documentsById.get(link.user_document_id),
   }));
 
+  // Authorise the inputs before generating or updating persistent actions.
+  const access = sourceAccess(userId, propertyId, options);
+  await access.prepare(facts, "fact");
+  await access.prepare(links, "link");
+  const readableFacts = await Promise.all(facts.map(fact => access.fact(fact)));
+  const readableLinks = await Promise.all(linkedDocuments.map(({ link }) => access.link(link)));
   return {
     property,
     currentAddress,
-    linkedDocuments,
-    facts,
+    linkedDocuments: linkedDocuments.filter((_, index) => readableLinks[index]),
+    facts: facts.filter((_, index) => readableFacts[index]),
   };
 };
 
@@ -669,7 +675,7 @@ class PropertyTaskService {
       );
 
       const { property, currentAddress, linkedDocuments, facts } =
-        await loadTaskInputs(normalizedPropertyId, { transaction });
+        await loadTaskInputs(userId, normalizedPropertyId, { transaction });
 
       const proposals = [
         ...buildMissingBaselineTasks(property, currentAddress),

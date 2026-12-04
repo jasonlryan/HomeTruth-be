@@ -240,6 +240,8 @@ async function seed() {
       });
       await create(M.PropertyFact, {
         property_id: property.id,
+        source_access: "property_shared",
+        created_from: "manual",
         fact_namespace: "maintenance",
         fact_type: "next_service_due",
         value_json: { date: "2026-12-15" },
