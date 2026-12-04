@@ -6,6 +6,7 @@ const {resolveManual}=require('./manufacturerManualLink');
 const {download}=require('./applianceManualDownload');
 const {domainsFor,isOperatingManual}=require('./applianceManualPolicy');
 const extractiveAnswer=require('./applianceExtractiveAnswer');
+const {namedItems}=require('./applianceNamedScope');
 async function parseManual(buffer) {
   const pages=[];
   const parsed=await require('pdf-parse')(Uint8Array.from(buffer),{max:120,pagerender:async page=>{
@@ -65,6 +66,12 @@ module.exports=function({items,resolve=resolveManual,fetchPdf=download,parse=par
     const choices=appliances.filter(item=>!kind || kindFor(item.record.name)===kind);
     let selected=payload.itemId ? appliances.find(item=>item.id===payload.itemId) : null;
     if(payload.itemId && !selected) throw new ItemError('Appliance not found in this home.',404);
+    const named=namedItems(question,appliances);
+    if(named.length>1) return {status:'choose_item',question,choices:named.map(item=>({id:item.id,name:item.record.name,room:item.record.room,identity:item.record.identity}))};
+    if(named.length===1) {
+      if(payload.searchConfirmation && payload.itemId!==named[0].id) throw new ItemError('The appliance changed. Review it before confirming a search.',409);
+      selected=named[0];
+    }
     if(selected&&kind&&kindFor(selected.record.name)&&kindFor(selected.record.name)!==kind)selected=null;
     if(!selected && kind && choices.length===1) selected=choices[0];
     if(!selected) return {status:'choose_item',question,choices:choices.map(item=>({id:item.id,name:item.record.name,room:item.record.room,identity:item.record.identity}))};
@@ -139,6 +146,7 @@ module.exports=function({items,resolve=resolveManual,fetchPdf=download,parse=par
     await revalidate();
     const {text,pages,sections,referenceSaveSupported,...citation}=source;
     source.identity=identity;
+    source.itemName=item.record.name;
     const result=isManualRequest(question)?null:await answer(question,source);
     await revalidate();
     return {...base,status:result?.statements.length===0?'unsupported':'ready',source:citation,answer:result,

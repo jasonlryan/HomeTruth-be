@@ -146,3 +146,43 @@ test('confirmed recovery reads and verifies specialist PDF before answering and 
  const result=await f.service.resolve(7,8,{question,searchConfirmation:confirmation});
  assert.equal(result.status,'ready');assert.equal(result.source.match,'exact_model_in_text');assert.equal(result.source.manualUrl,link.manualUrl);assert.deepEqual(result.saveManual,{runId:7,candidateIndex:2});assert.equal(result.saveReference,null);assert.equal(JSON.stringify(f.item),before);assert.equal(offers,1);assert.equal(downloads,2);
 });
+
+function twoWashers(overrides={}) {
+ const f=fixture(overrides),utility=f.item;
+ utility.record.name='Utility room washing machine';
+ const kitchen={...row(),id:1,record:{...row().record,name:'Kitchen washing machine',identity:{brand:'Bosch',model:'WAN28281GB'}}};
+ f.items.list=async()=>[kitchen,utility];
+ f.items.get=async(_user,_home,id)=>[kitchen,utility].find(item=>item.id===id);
+ return {...f,kitchen,utility};
+}
+test('explicit accessible item name or exact model overrides remembered washer and preserves the original task',async()=>{
+ for(const question of ['How do I clean the detergent drawer on my Utility room washing machine?',
+  'How do I clean the detergent drawer on my Utility washing machine?',
+  'How do I clean the detergent drawer on my Bosch WAN28201GB?']) {
+  const f=twoWashers();const result=await f.service.resolve(7,8,{itemId:1,question});
+  assert.equal(result.itemId,2);assert.equal(result.status,'ready');assert.equal(result.question,question);
+  assert.equal(result.source.manualUrl,link.manualUrl);assert.ok(result.answer.statements[0].quote.includes('Clean the detergent drawer'));
+ }
+});
+test('pronoun follow-up keeps its scoped item while two explicit matches require clarification without lookup',async()=>{
+ const f=twoWashers();
+ assert.equal((await f.service.resolve(7,8,{itemId:2,question:'How do I clean the detergent drawer?'})).itemId,2);
+ f.calls.length=0;
+ const result=await f.service.resolve(7,8,{itemId:1,question:'Get the manual for my Kitchen washing machine and Utility washing machine'});
+ assert.equal(result.status,'choose_item');assert.deepEqual(result.choices.map(item=>item.id),[1,2]);assert.deepEqual(f.calls,[]);
+});
+test('an explicit switch never carries a previous appliance paid confirmation or admits an inaccessible item',async()=>{
+ const f=twoWashers();
+ const searchConfirmation={confirmed:true,requestKey:'11111111-1111-4111-8111-111111111111',itemVersion:1};
+ await assert.rejects(f.service.resolve(7,8,{itemId:1,question:'Find the Utility washing machine manual',searchConfirmation}),{statusCode:409});
+ assert.deepEqual(f.calls,[]);
+ f.items.list=async()=>[f.kitchen];
+ await assert.rejects(f.service.resolve(7,8,{itemId:2,question:'Get my Utility washing machine manual'}),{statusCode:404});
+ assert.deepEqual(f.calls,[]);
+});
+test('literal manual request returns source with no instruction synthesis or automatic save',async()=>{
+ const f=twoWashers({answer:async()=>{throw Error('Manual request must not synthesise');}});
+ const result=await f.service.resolve(7,8,{itemId:1,question:'Get me the Utility washing machine manual'});
+ assert.equal(result.itemId,2);assert.equal(result.status,'ready');assert.equal(result.answer,null);
+ assert.equal(result.source.manualUrl,link.manualUrl);assert.equal(result.saveReference.manualUrl,link.manualUrl);
+});
