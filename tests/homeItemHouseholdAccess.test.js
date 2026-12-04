@@ -58,7 +58,7 @@ function fixture() {
   const audiences = [];
   let reminderReadable = false;
   const matches = (row, where) =>
-    Object.entries(where).every(([key, value]) => row[key] === value);
+    Object.entries(where).every(([key, value]) => (Array.isArray(value) ? value.includes(row[key]) : row[key] === value));
   const service = createService({
     Item: {
       findOne: async ({ where }) => rows.find((row) => matches(row, where)),
@@ -86,8 +86,8 @@ function fixture() {
           ),
       },
       Audience: {
-        findOne: async ({ where }) =>
-          audiences.find((row) => matches(row, where)),
+        findAll: async ({ where }) =>
+          audiences.filter((row) => matches(row, where)),
       },
     },
   });

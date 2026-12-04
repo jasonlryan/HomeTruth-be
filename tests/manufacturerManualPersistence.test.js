@@ -11,7 +11,7 @@ function fixture() {
     Item: { findOne: async ({where}) => where.id === 2 && where.property_id === 1001 ? row : null,
       update: async (changes, {where}) => { assert.equal(where.version, row.version); Object.assign(row, changes); return [1]; } },
     Person: { findOne: async () => access ? { id:1, relationship_status:'active', permission_level: access, access_revision:1 } : null },
-    householdModels:{LegacyAccess:{findOne:async()=>null},Audience:{findOne:async()=>null}},
+    householdModels:{LegacyAccess:{findOne:async()=>null},Audience:{findAll:async()=>[]}},
     resolveManufacturerManual: async () => { checks++; return link; },
     // Any accidental evidence write/import would fail: no document/vector dependencies exist.
   });

@@ -97,6 +97,7 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
       await permission(user, home);
       const rows = await Item.findAll({ where: { property_id: id(home), archived: false }, order: [['id','DESC']] });
       const access = audience(user, home);
+      await access.prepare(rows, 'HomeItem');
       const visible = await Promise.all(rows.map(row => access.shared(row, 'HomeItem')));
       return rows.filter((row,index) => visible[index]).map(response);
     },
