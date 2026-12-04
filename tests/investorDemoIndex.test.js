@@ -96,11 +96,29 @@ test("only exact canonical legacy points are adopted without paying; colliding u
 });
 
 test("invalid, incomplete or duplicate-index embeddings never mutate either collection",async()=>{
-  for(const response of [{data:[]},{data:[{index:0,embedding:[1]}]},{data:[{index:0,embedding:Array(index.DIMENSIONS).fill(NaN)}]},{data:[{index:0,embedding:vector()},{index:0,embedding:vector()}]}]){
-    const f=clients();f.embeddings.create=async()=>response;
+  for(const response of [{data:[]},{data:[{index:0,embedding:[1]}]},{data:[{index:0,embedding:Array(index.DIMENSIONS).fill(NaN)}]},{data:[{index:0,embedding:Array(index.DIMENSIONS).fill(0)}]}]){
+    const f=clients();f.embeddings.create=async()=>({model:index.MODEL,...response});
     await assert.rejects(f.reconcile(index.sharedPoints(snapshot())));
     assert.equal(f.writes.length,0);
   }
+  const duplicate=clients();
+  duplicate.embeddings.create=async()=>({model:index.MODEL,data:[{index:0,embedding:vector()},{index:0,embedding:vector()}]});
+  await assert.rejects(duplicate.reconcile(index.sharedPoints(snapshot([{id:"one",text:"First"},{id:"two",text:"Second"}]))),/Invalid embedding response/);
+  assert.equal(duplicate.writes.length,0);
+  const wrongModel=clients();
+  wrongModel.embeddings.create=async()=>({model:"unexpected-model",data:[{index:0,embedding:vector()}]});
+  await assert.rejects(wrongModel.reconcile(index.sharedPoints(snapshot())),/response model/);
+  assert.equal(wrongModel.writes.length,0);
+});
+
+test("a later paid-response failure leaves both local collections unmodified",async()=>{
+  const f=clients();
+  const first=f.embeddings.create;
+  let requests=0;
+  f.embeddings.create=async request=>++requests===1?first(request):{model:index.MODEL,data:[]};
+  const chunks=Array.from({length:index.LIMITS.batch+1},(_,i)=>({id:String(i),text:`Approved guidance ${i}`}));
+  await assert.rejects(f.reconcile(index.sharedPoints(snapshot(chunks))),/Incomplete/);
+  assert.equal(requests,2);assert.equal(f.writes.length,0);
 });
 
 test("missing dedicated key and exceeded paid budget fail before requests or writes",async()=>{

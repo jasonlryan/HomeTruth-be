@@ -155,30 +155,48 @@ async function plan(qdrant, collection, desired) {
       if (offset != null) { assert(!offsets.has(String(offset)),"Repeated demo index page");offsets.add(String(offset)); }
     } while (offset != null);
   }
-  const wanted = new Set(desired.map(row=>row.id));
-  const desiredById = new Map(desired.map(row=>[row.id,row]));
-  const stale = [...known.values()].filter(row=>owned(collection,row.payload) && !wanted.has(row.id)).map(row=>row.id);
+  const wanted = new Set(desired.map(row => row.id));
+  const desiredById = new Map(desired.map(row => [row.id, row]));
+  const stale = [...known.values()]
+    .filter(row => owned(collection, row.payload) && !wanted.has(row.id))
+    .map(row => row.id);
   const vectors = new Map();
-  for(let start=0;start<desired.length;start+=LIMITS.batch) {
-    const ids=desired.slice(start,start+LIMITS.batch).map(row=>row.id).filter(id=>known.has(id));
-    if(!ids.length) continue;
-    const existing=await qdrant.retrieve(collection,{ids,with_vector:true,with_payload:false});
-    for(const row of existing) if(vector(row.vector)) vectors.set(row.id,row.vector);
+  for (let start = 0; start < desired.length; start += LIMITS.batch) {
+    const ids = desired.slice(start, start + LIMITS.batch).map(row => row.id).filter(id => known.has(id));
+    if (!ids.length) continue;
+    const existing = await qdrant.retrieve(collection, {ids, with_vector: true, with_payload: false});
+    for (const row of existing) {
+      if (vector(row.vector)) vectors.set(row.id, row.vector);
+    }
   }
-  const changed = desired.filter(row=>{
-    const previous=known.get(row.id);
-    assert(!previous || owned(collection,previous.payload) || approvedLegacy(previous,row),"Desired ID collides with a foreign demo point");
+  const changed = desired.filter(row => {
+    const previous = known.get(row.id);
+    assert(!previous || owned(collection, previous.payload) || approvedLegacy(previous, row),
+      "Desired ID collides with a foreign demo point");
     return !previous || !vectors.has(row.id) ||
       previous.payload?.source_hash !== row.payload.source_hash ||
       previous.payload?.embedding_model !== MODEL ||
       !isDeepStrictEqual(previous.payload, row.payload);
   });
   // Payload-only changes need no paid request when an existing vector is valid.
-  const reuse=[];
-  for(const row of changed) if(known.get(row.id)?.payload?.text===row.payload.text && known.get(row.id)?.payload?.embedding_model===MODEL && vectors.has(row.id)) {
-    row.vector=vectors.get(row.id);reuse.push(row.id);
+  const reuse = [];
+  for (const row of changed) {
+    const previous = known.get(row.id)?.payload;
+    if (previous?.text === row.payload.text && previous?.embedding_model === MODEL && vectors.has(row.id)) {
+      row.vector = vectors.get(row.id);
+      reuse.push(row.id);
+    }
   }
-  return {collection,desired,exists,stale,changed,needed:changed.filter(row=>!row.vector),reused:reuse.length,unmanaged:[...known.values()].filter(row=>!owned(collection,row.payload) && !(desiredById.has(row.id) && approvedLegacy(row,desiredById.get(row.id)))).length};
+  const unmanaged = [...known.values()].filter(row => {
+    const expected = desiredById.get(row.id);
+    return !owned(collection, row.payload) && !(expected && approvedLegacy(row, expected));
+  }).length;
+  return {
+    collection, desired, exists, stale, changed,
+    needed: changed.filter(row => !row.vector),
+    reused: reuse.length,
+    unmanaged,
+  };
 }
 
 async function reconcile(qdrant, embeddings, plans) {
