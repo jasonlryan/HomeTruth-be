@@ -168,8 +168,10 @@ test('pronoun follow-up keeps its scoped item while two explicit matches require
  const f=twoWashers();
  assert.equal((await f.service.resolve(7,8,{itemId:2,question:'How do I clean the detergent drawer?'})).itemId,2);
  f.calls.length=0;
- const result=await f.service.resolve(7,8,{itemId:1,question:'Get the manual for my Kitchen washing machine and Utility washing machine'});
+ const both='Get the manual for my Kitchen washing machine and Utility washing machine';
+ const result=await f.service.resolve(7,8,{question:both});
  assert.equal(result.status,'choose_item');assert.deepEqual(result.choices.map(item=>item.id),[1,2]);assert.deepEqual(f.calls,[]);
+ assert.equal((await f.service.resolve(7,8,{itemId:2,question:both})).itemId,2);
 });
 test('an explicit switch never carries a previous appliance paid confirmation or admits an inaccessible item',async()=>{
  const f=twoWashers();
