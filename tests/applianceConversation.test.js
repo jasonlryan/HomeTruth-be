@@ -64,3 +64,16 @@ test('MySQL JSON key reordering does not cause a replay update',async()=>{
   const f=fixture({action:{selection:'resolved',itemId:8,homeId:42,actionId:'find_appliance_manual'},userMessage:question});
   await resolve(f.args);assert.equal(f.writes.length,0);
 });
+
+test('a new turn may correct stale remembered scope but a resolved prior turn cannot be rebound',async()=>{
+ for(const priorResolved of [false,true]) {
+  const f=fixture({action:priorResolved?resolved(42,8):{actionId:'find_appliance_manual',homeId:42,itemId:8},userMessage:question});
+  f.args.assistance.resolve=async()=>({status:'ready',itemId:9,question});
+  if(priorResolved) {
+   await assert.rejects(resolve(f.args),error=>error.statusCode===409&&error.code==='APPLIANCE_CONVERSATION_CONFLICT');
+   assert.equal(f.writes.length,0);
+  } else {
+   assert.equal((await resolve(f.args)).itemId,9);assert.deepEqual(f.writes,[{action:resolved(42,9)}]);
+  }
+ }
+});

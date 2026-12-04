@@ -6,7 +6,8 @@ module.exports = function extractiveAnswer(question, source) {
   // Extraction is deliberately narrower than synthesis: do not resolve negation,
   // alternatives, numeric settings or model-qualified instructions by keyword overlap.
   const model=source.identity?.model;
-  const questionWithoutKnownModel=model?question.replace(new RegExp('\\b'+model.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','gi'),''):question;
+  const contextualQuestion=require('./applianceNamedScope').removeItemName(question,source.itemName,source.itemRoom);
+  const questionWithoutKnownModel=model?contextualQuestion.replace(new RegExp('\\b'+model.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','gi'),''):contextualQuestion;
   const excluded=new Set([...ignored,...(source.identity?.brand?.toLowerCase().match(/[a-z]{3,}/g)||[])]);
   if(/\b(?:not|never|without|instead|except|versus|vs|temperature|degrees|rpm)\b|\d/i.test(questionWithoutKnownModel))return unknown('This question requires interpretation or a model-specific setting. I have not inferred an answer from a lexical match.');
   const terms=[...new Set((questionWithoutKnownModel.toLowerCase().match(/[a-z]{3,}/g)||[]).filter(word=>!excluded.has(word)).map(stem))];
