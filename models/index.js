@@ -32,6 +32,9 @@ const PropertyDocument = require("./propertyDocument");
 const EvidenceSource = require("./evidenceSource");
 const PropertyFact = require("./propertyFact");
 const PropertyTask = require("./propertyTask");
+const PropertyConcern = require("./propertyConcern");
+const ConcernAssociation = require("./concernAssociation");
+const ConcernAssociationRevision = require("./concernAssociationRevision");
 const PropertyTaskStatusEvent = require("./propertyTaskStatusEvent");
 const Partner = require("./partner");
 const PartnerCohort = require("./partnerCohort");
@@ -758,6 +761,9 @@ module.exports = {
   EvidenceSource,
   PropertyFact,
   PropertyTask,
+  PropertyConcern,
+  ConcernAssociation,
+  ConcernAssociationRevision,
   PropertyTaskStatusEvent,
   Partner,
   PartnerCohort,
