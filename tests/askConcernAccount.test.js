@@ -109,3 +109,28 @@ test("explicit resolved concern cannot select another creator account", async ()
   const { service } = fixture();
   assert.equal((await service.execute(2, 3, "What happened?", "other")).status, "unavailable");
 });
+
+test("fresh correction which removes topic match cannot release the previous account", async () => {
+  let reads = 0;
+  const { service } = fixture(async () => {
+    const a = account("a");
+    if (++reads > 1) {
+      a.assertions[0].assertion = "Unrelated roof repair";
+      a.assertions[0].sourceText = "Unrelated roof repair";
+    }
+    return a;
+  });
+  assert.equal(
+    (await service.execute(2, 3, "What happened about the gutter staining?")).status,
+    "unavailable",
+  );
+});
+
+test("existing sharing, manual and public questions keep their routes", () => {
+  for (const q of [
+    "What happened to my manual request?",
+    "What happened to mortgage rates?",
+    "Tell the buyer what happened about gutter staining",
+  ])
+    assert.equal(isConcernRequest(q), false);
+});
