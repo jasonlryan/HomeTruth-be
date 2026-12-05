@@ -801,7 +801,7 @@ const chatController = {
           ...(unavailable ? {id:chat.id, conversation_id:convId, userMessage:'Home conversation unavailable', action:null, property_id:null} : (chat.toJSON ? chat.toJSON() : chat)),
           assistantReply: unavailable ? 'Access to this home is no longer available.' : recheckedStoredReply(chat),
           ...(!unavailable && surveyHandoff.offerForStoredReply(chat)),
-          ...(!unavailable && ['select_chat_home','review_home_handover'].includes(chat.action?.actionId) ? {actions:[chat.action]} : {}),
+          ...(!unavailable && ['select_chat_home','review_home_handover','select_property_concern','read_property_concern'].includes(chat.action?.actionId) ? {actions:[chat.action]} : {}),
           ...(!unavailable && manualHandoffEnabled && manualHandoff.offerForStoredReply(chat))
         });
         conversationGroups[convId].messageCount++;
