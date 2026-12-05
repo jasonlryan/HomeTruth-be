@@ -167,3 +167,19 @@ test("creator label alone never admits unrelated evidence", async () => {
     "unavailable",
   );
 });
+
+test("safe marker persistence runs inside final locked evidence transaction", async () => {
+  const { service } = fixture();
+  let persisted;
+  const result = await service.execute(
+    2,
+    3,
+    "What happened about the gutter staining?",
+    undefined,
+    async (current, tx) => {
+      assert.equal(tx.LOCK.UPDATE, "UPDATE");
+      persisted = current;
+    },
+  );
+  assert.equal(result, persisted);
+});

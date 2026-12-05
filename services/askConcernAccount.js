@@ -102,7 +102,13 @@ function createAskConcernService({
   resolver = require("./concernEvidenceResolver").createConcernEvidenceResolver({ models }),
   transaction = (callback) => require("../config/database").transaction(callback),
 } = {}) {
-  async function execute(principalId, propertyId, originalQuestion, concernId) {
+  async function execute(
+    principalId,
+    propertyId,
+    originalQuestion,
+    concernId,
+    onResult = async () => {},
+  ) {
     principalId = Number(principalId);
     propertyId = Number(propertyId);
     await resolver.resolveAccess({ principalId, propertyId });
@@ -129,7 +135,12 @@ function createAskConcernService({
         if (!(error instanceof ContractError) || error.statusCode !== 404) throw error;
       }
     }
-    if (!candidates.length) return unavailable();
+    if (!candidates.length)
+      return transaction(async (tx) => {
+        const result = unavailable();
+        await onResult(result, tx);
+        return result;
+      });
     // Re-read the complete candidate set immediately before releasing any labels or answer.
     return transaction(async (tx) => {
       await resolver.resolveAccess({ principalId, propertyId, transaction: tx, lock: true });
@@ -153,7 +164,11 @@ function createAskConcernService({
           if (!(error instanceof ContractError) || error.statusCode !== 404) throw error;
         }
       }
-      if (!current.length) return unavailable();
+      const finish = async (result) => {
+        await onResult(result, tx);
+        return result;
+      };
+      if (!current.length) return finish(unavailable());
       const labels = current.map(
         (a) =>
           a.assertions[0].assertion +
@@ -165,13 +180,13 @@ function createAskConcernService({
           a.assertions[0].passage.page,
       );
       if (current.length > 1 && new Set(labels).size !== current.length)
-        return {
+        return finish({
           ...unavailable(),
           assistantReply:
             "More than one currently readable concern matches, but their evidence does not distinguish them. Which source or event date do you mean?",
-        };
+        });
       if (current.length > 1)
-        return {
+        return finish({
           ...base,
           status: "clarification",
           assertions: [],
@@ -184,8 +199,8 @@ function createAskConcernService({
               label: labels[current.indexOf(a)],
             })),
           },
-        };
-      return {
+        });
+      return finish({
         ...base,
         ...current[0],
         status: "answered",
@@ -198,7 +213,7 @@ function createAskConcernService({
           locator: a.passage,
         })),
         assistantReply: render(current[0]),
-      };
+      });
     });
   }
   return { execute };
