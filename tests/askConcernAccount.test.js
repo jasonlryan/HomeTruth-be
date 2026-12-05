@@ -23,7 +23,7 @@ const account = (id) => ({
     },
   ],
 });
-function fixture(read = async (_u, _p, id) => account(id), ids = ["a"]) {
+function fixture(read = async (_u, _p, id) => account(id), ids = ["a"], title) {
   const calls = [];
   return {
     calls,
@@ -31,10 +31,10 @@ function fixture(read = async (_u, _p, id) => account(id), ids = ["a"]) {
       transaction: async (cb) => cb({ LOCK: { UPDATE: "UPDATE" } }),
       models: {
         PropertyConcern: {
-          findOne: async (q) => ({ id: q.where.id }),
+          findOne: async (q) => ({ id: q.where.id, title }),
           findAll: async (q) => {
             calls.push(q);
-            return ids.map((id) => ({ id }));
+            return ids.map((id) => ({ id, title }));
           },
         },
       },
@@ -134,4 +134,36 @@ test("existing sharing, manual and public questions keep their routes", () => {
     "Tell the buyer what happened about gutter staining",
   ])
     assert.equal(isConcernRequest(q), false);
+});
+
+test("creator label resolves surviving independent topic without becoming answer evidence", async () => {
+  const { service } = fixture(
+    async () => {
+      const a = account("a");
+      a.assertions[0].assertion = "External gutter water test";
+      a.assertions[0].sourceText = "External gutter water test";
+      return a;
+    },
+    ["a"],
+    "Gutter staining",
+  );
+  const r = await service.execute(2, 3, "What happened about the gutter staining?");
+  assert.equal(r.status, "answered");
+  assert.doesNotMatch(r.assistantReply, /staining/i);
+});
+test("creator label alone never admits unrelated evidence", async () => {
+  const { service } = fixture(
+    async () => {
+      const a = account("a");
+      a.assertions[0].assertion = "Roof repair";
+      a.assertions[0].sourceText = "Roof repair";
+      return a;
+    },
+    ["a"],
+    "Gutter staining",
+  );
+  assert.equal(
+    (await service.execute(2, 3, "What happened about the gutter staining?")).status,
+    "unavailable",
+  );
 });
