@@ -348,22 +348,22 @@ const chatController = {
         let continuation = homeContinuation;
         if (req.body.concernContext) {
           continuation = await ChatHistory.findOne({where:{id:req.body.concernContext.chatHistoryId,user_id:parseInt(user_id)}});
-          if (!continuation || continuation.action?.actionId !== concernHandoff.actionId || continuation.userMessage !== userMessage || Number(continuation.property_id) !== Number(selectedPropertyId) || (conversation_id && conversation_id !== continuation.conversation_id)) {
+          if (!continuation || ![concernHandoff.actionId,'read_property_concern'].includes(continuation.action?.actionId) || continuation.userMessage !== userMessage || Number(continuation.property_id) !== Number(selectedPropertyId) || (conversation_id && conversation_id !== continuation.conversation_id)) {
             return res.status(404).json({success:false,message:'Concern conversation not found'});
           }
           currentConversationId = continuation.conversation_id;
         }
-        const requestedConcernId = req.body.concernContext?.concernId;
-        if (requestedConcernId && !continuation.action.options?.some(o=>o.concernId === requestedConcernId)) {
+        const requestedConcernId = req.body.concernContext?.concernId || (continuation?.action?.actionId === 'read_property_concern' ? continuation.action.concernId : undefined);
+        if (requestedConcernId && !(continuation.action?.actionId === 'read_property_concern' ? continuation.action.concernId === requestedConcernId : continuation.action.options?.some(o=>o.concernId === requestedConcernId))) {
           return res.status(404).json({success:false,message:'Concern conversation not found'});
         }
-        const turn = {user_id:parseInt(user_id),conversation_id:currentConversationId,userMessage,assistantReply:concernHandoff.storedReply,property_id:selectedPropertyId,action:null,evidence_scope:{kind:'private',concern:true},is_saved};
+        let result = await concernHandoff.execute(user_id,selectedPropertyId,userMessage,requestedConcernId);
+        const safeAction = result.action ? {...result.action,options:result.action.options.map(({concernId})=>({concernId}))} : result.concernId ? {actionId:'read_property_concern',propertyId:selectedPropertyId,concernId:result.concernId} : continuation?.action || null;
+        const turn = {user_id:parseInt(user_id),conversation_id:currentConversationId,userMessage,assistantReply:concernHandoff.storedReply,property_id:selectedPropertyId,action:safeAction,evidence_scope:{kind:'private',concern:true},is_saved};
         // Persist only the question and private scope; generated private evidence is never stored.
         const savedChat = continuation ? await continuation.update(turn) : await ChatHistory.create(turn);
-        let result = await concernHandoff.execute(user_id,selectedPropertyId,userMessage,requestedConcernId);
-        if(result.action) await savedChat.update({action:{...result.action,options:result.action.options.map(({concernId})=>({concernId}))}});
         result = await concernHandoff.execute(user_id,selectedPropertyId,userMessage,requestedConcernId);
-        const actions = result.action ? [result.action] : [];
+        const actions = result.action ? [result.action] : safeAction?.actionId === 'read_property_concern' ? [safeAction] : [];
         const safeChat = {...savedChat.toJSON(),assistantReply:result.assistantReply,actions};
         return res.status(201).json({success:true,data:{conversation_id:currentConversationId,savedChat:safeChat,chatHistory:[safeChat],actions,concernAccount:result,is_saved}});
       }

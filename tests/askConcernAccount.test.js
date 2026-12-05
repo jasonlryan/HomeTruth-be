@@ -31,6 +31,7 @@ function fixture(read = async (_u, _p, id) => account(id), ids = ["a"]) {
       transaction: async (cb) => cb({ LOCK: { UPDATE: "UPDATE" } }),
       models: {
         PropertyConcern: {
+          findOne: async (q) => ({ id: q.where.id }),
           findAll: async (q) => {
             calls.push(q);
             return ids.map((id) => ({ id }));

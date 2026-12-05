@@ -24,6 +24,20 @@ const words = (text) =>
         .match(/[a-z]{3,}/g) || [],
     ),
   ].filter((w) => !stop.has(w));
+function matchesQuestion(account, question, title) {
+  const tokens = words(question);
+  const text = words(account.assertions.map((a) => a.assertion + " " + a.sourceText).join(" "));
+  if (!tokens.length) return false;
+  if (tokens.every((t) => text.includes(t))) return true;
+  // A creator-authored label can resolve the question, but never supply an assertion.
+  // At least one specific topic must independently survive in readable evidence.
+  const label = words(title || "");
+  return (
+    tokens.length >= 2 &&
+    tokens.every((t) => label.includes(t)) &&
+    tokens.some((t) => text.includes(t))
+  );
+}
 function render(account) {
   const lines = account.assertions.map((a, i) => {
     const label = {
@@ -102,18 +116,14 @@ function createAskConcernService({
     });
     const rows = await models.PropertyConcern.findAll({
       where: { property_id: propertyId, created_by_user_id: principalId, archived_at: null },
-      attributes: ["id"],
+      attributes: ["id", "title"],
     });
     const candidates = [];
     for (const row of rows) {
       if (concernId && row.id !== concernId) continue;
       try {
         const account = await accounts.readAccount(principalId, propertyId, row.id);
-        const tokens = words(originalQuestion);
-        const text = words(
-          account.assertions.map((a) => a.assertion + " " + a.sourceText).join(" "),
-        );
-        if (concernId || (tokens.length && tokens.every((t) => text.includes(t))))
+        if (concernId || matchesQuestion(account, originalQuestion, row.title))
           candidates.push(account);
       } catch (error) {
         if (!(error instanceof ContractError) || error.statusCode !== 404) throw error;
@@ -127,11 +137,17 @@ function createAskConcernService({
       for (const a of candidates) {
         try {
           const fresh = await accounts.readAccount(principalId, propertyId, a.concernId, tx);
-          const tokens = words(originalQuestion);
-          const text = words(
-            fresh.assertions.map((a) => a.assertion + " " + a.sourceText).join(" "),
-          );
-          if (concernId || (tokens.length && tokens.every((t) => text.includes(t))))
+          const row = await models.PropertyConcern.findOne({
+            where: {
+              id: a.concernId,
+              property_id: propertyId,
+              created_by_user_id: principalId,
+              archived_at: null,
+            },
+            transaction: tx,
+            lock: tx.LOCK.UPDATE,
+          });
+          if (row && (concernId || matchesQuestion(fresh, originalQuestion, row.title)))
             current.push(fresh);
         } catch (error) {
           if (!(error instanceof ContractError) || error.statusCode !== 404) throw error;
