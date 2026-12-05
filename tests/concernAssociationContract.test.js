@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { validateAssociation, readAssociations } = require('../services/concernAssociationContract');
+const { validateAssociation, replayReceipt, readAssociations } = require('../services/concernAssociationContract');
 function fixture() {
   const passage = { sourceId: 4, version: 'v1', digest: 'a'.repeat(64), page: 2, start: 0, end: 20 };
   const input = { propertyId: 1, concernId: 'staining', passage, kind: 'recorded_work', assertion: 'Contractor recorded resealing.', basis: 'Invoice explicitly identifies this finding.', decision: 'confirmed', eventDate: '2026-02-11', author: { status: 'unknown' }, expectedRevision: 0, idempotencyKey: 'request-1' };
@@ -55,4 +55,17 @@ test('null write is typed error and read rejects corrupt stored provenance or pr
     const { input, context } = fixture(); context.association = { ...validateAssociation(input, context), ...patch };
     assert.deepEqual(await readAssociations({ principalId: 7, propertyId: 1, concernId: 'staining', associationIds: [1], resolve: async () => context }), { assertions: [] });
   }
+});
+
+test('replay yields only a receipt and rejects corrected or disputed history', () => {
+  const { input, context } = fixture(); const created = validateAssociation(input, context);
+  assert.deepEqual(replayReceipt(input, { ...context, prior: created }, created), { accepted: true, concernId: 'staining', revision: 1 });
+  for (const decision of ['confirmed', 'disputed']) {
+    const corrected = validateAssociation({ ...input, expectedRevision: 1, correctionReason: 'Reviewed correction', decision, idempotencyKey: 'new-key' }, { ...context, prior: created });
+    assert.throws(() => replayReceipt(input, { ...context, prior: corrected }, created), e => e.code === 'superseded_revision');
+  }
+  assert.throws(() => replayReceipt(input, { ...context, prior: created, source: { ...context.source, readable: false } }, created), e => e.code === 'evidence_unavailable');
+});
+test('phase one rejects multi-source reads without a batch final permission snapshot', async () => {
+  await assert.rejects(readAssociations({ associationIds: [1, 2], resolve: () => assert.fail('must not resolve') }), e => e.code === 'single_association_only');
 });

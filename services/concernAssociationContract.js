@@ -54,9 +54,24 @@ function validateAssociation(input, context) {
     idempotencyKey: input.idempotencyKey,
   };
 }
+// Idempotency replay never releases cached documentary assertions. Reauthorise
+// against current evidence, then require the receipt to identify the current row.
+function replayReceipt(input, context, receipt) {
+  if (!input || typeof input !== 'object') fail('invalid_input');
+  checkAccess(context, input.propertyId, true);
+  validateContent(input, context);
+  const current = context.prior;
+  if (!receipt || !current || current.propertyId !== input.propertyId || current.concernId !== input.concernId ||
+      current.revision !== receipt.revision || current.idempotencyKey !== input.idempotencyKey ||
+      current.decision !== input.decision) fail('superseded_revision', 409);
+  return { accepted: true, concernId: current.concernId, revision: current.revision };
+}
 // resolve must freshly load principal/home/source access and current association on
 // every call. No context from the first pass is accepted as final authority.
 async function readAssociations({ principalId, propertyId, concernId, associationIds, resolve }) {
+  // Phase one intentionally supports one association only. Production needs a
+  // batch final access/revision snapshot before accepting multiple sources.
+  if (!Array.isArray(associationIds) || associationIds.length > 1) fail('single_association_only');
   const bound = context => {
     checkAccess(context, propertyId);
     if (context.principalId !== principalId || context.concern.id !== concernId) fail('access_unavailable', 404);
@@ -81,4 +96,4 @@ async function readAssociations({ principalId, propertyId, concernId, associatio
   }
   return { assertions };
 }
-module.exports = { ContractError, validateAssociation, readAssociations };
+module.exports = { ContractError, validateAssociation, replayReceipt, readAssociations };
