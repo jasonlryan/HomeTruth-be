@@ -365,7 +365,8 @@ const chatController = {
           const turn = {user_id:parseInt(user_id),conversation_id:currentConversationId,userMessage,assistantReply:concernHandoff.storedReply,property_id:selectedPropertyId,action:safeAction,evidence_scope:{kind:'private',concern:true},is_saved};
           if (continuation) {
             const actionChanged = JSON.stringify(continuation.action) !== JSON.stringify(safeAction);
-            savedChat = actionChanged || continuation.is_saved !== is_saved ? await continuation.update({action:safeAction,is_saved},{transaction}) : continuation;
+            const scopeChanged = Number(continuation.property_id) !== Number(selectedPropertyId) || !continuation.evidence_scope?.concern;
+            savedChat = scopeChanged ? await continuation.update(turn,{transaction}) : actionChanged || continuation.is_saved !== is_saved ? await continuation.update({action:safeAction,is_saved},{transaction}) : continuation;
           } else savedChat = await ChatHistory.create(turn,{transaction});
         });
         const actions = result.action ? [result.action] : safeAction?.actionId === 'read_property_concern' ? [safeAction] : [];

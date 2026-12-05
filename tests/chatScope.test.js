@@ -196,3 +196,23 @@ test('transient concern refresh leaves pending clarification and saved status in
   const invalid=await f.call('handleChat',{userMessage:row.userMessage,propertyId:10,concernContext:{chatHistoryId:row.id,concernId:'not-offered'}});
   assert.equal(invalid.status,404);assert.equal(JSON.stringify(row),before);
 });
+
+
+test('multi-home concern question upgrades original home-picker turn with resolved private scope',async()=>{
+  const handoff=require('../services/askConcernAccount');
+  const f=fixture({...handoff,execute:async(_u,p,q,id,onResult)=>{
+    const result={status:'answered',propertyId:p,concernId:'concern-a',assertions:[],assistantReply:'Fresh evidence for selected home'};
+    await onResult(result,{LOCK:{UPDATE:'UPDATE'}});return result;
+  }});
+  const question='What happened about the gutter staining?';
+  const initial=await f.call('handleChat',{userMessage:question,is_saved:true});
+  assert.equal(initial.data.homeContext.status,'property_required');
+  const row=f.rows[0];
+  const selected=await f.call('handleChat',{userMessage:question,propertyId:20,homeContext:{chatHistoryId:row.id}});
+  assert.equal(selected.status,201);assert.equal(f.rows.length,1);
+  assert.equal(row.userMessage,question);assert.equal(row.property_id,20);assert.equal(row.is_saved,true);
+  assert.equal(row.evidence_scope.kind,'private');assert.equal(row.evidence_scope.concern,true);
+  assert.equal(row.assistantReply,handoff.storedReply);assert.equal(row.action.actionId,'read_property_concern');
+  const resumed=await f.call('handleChat',{userMessage:question,propertyId:20,concernContext:{chatHistoryId:row.id,concernId:'concern-a'}});
+  assert.equal(resumed.status,201);assert.equal(f.rows.length,1);
+});
