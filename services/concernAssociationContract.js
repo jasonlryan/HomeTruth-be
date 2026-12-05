@@ -96,4 +96,4 @@ async function readAssociations({ principalId, propertyId, concernId, associatio
   }
   return { assertions };
 }
-module.exports = { ContractError, validateAssociation, replayReceipt, readAssociations };
+module.exports = { ContractError, validateAssociation, replayReceipt, readAssociations, validateContent, checkAccess };
