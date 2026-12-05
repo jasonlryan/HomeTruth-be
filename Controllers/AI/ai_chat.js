@@ -1,3 +1,4 @@
+const concernHandoff = require('../../services/askConcernAccount');
 const surveyHandoff = require('../../services/askSurveyHandoff');
 const chatScope = require('../../services/chatScope');
 const manualHandoff = require('../../services/askManualHandoff');
@@ -280,7 +281,7 @@ const chatController = {
         }
       }
   
-      if (surveyHandoff.isSurveyRequest(userMessage)) {
+      if (surveyHandoff.isSurveyRequest(userMessage) && !concernHandoff.isConcernRequest(userMessage)) {
         // Private survey prompts never reach generic AI, embeddings or web search.
         let existingSurveyChat = null;
         if (req.body.surveyContext?.chatHistoryId != null) {
@@ -328,7 +329,7 @@ const chatController = {
           maxSavedConversations:3}});
       }
 
-      if (!selectedPropertyId && !assistanceIntent && chatScope.isHomeQuestion(userMessage)) {
+      if (!selectedPropertyId && !assistanceIntent && (chatScope.isHomeQuestion(userMessage) || concernHandoff.isConcernRequest(userMessage))) {
         const properties = await chatScope.homeChoices(user_id);
         if (properties.length === 1) {
           selectedPropertyId = properties[0].id;
@@ -342,6 +343,29 @@ const chatController = {
           return res.status(201).json({success:true,data:{conversation_id:currentConversationId,savedChat,
             chatHistory:[savedChat],actions:[savedChat.action],homeContext:{status:properties.length?'property_required':'property_missing',properties,chatHistoryId:savedChat.id}}});
         }
+      }
+      if (concernHandoff.isConcernRequest(userMessage) || req.body.concernContext) {
+        let continuation = homeContinuation;
+        if (req.body.concernContext) {
+          continuation = await ChatHistory.findOne({where:{id:req.body.concernContext.chatHistoryId,user_id:parseInt(user_id)}});
+          if (!continuation || continuation.action?.actionId !== concernHandoff.actionId || continuation.userMessage !== userMessage || Number(continuation.property_id) !== Number(selectedPropertyId) || (conversation_id && conversation_id !== continuation.conversation_id)) {
+            return res.status(404).json({success:false,message:'Concern conversation not found'});
+          }
+          currentConversationId = continuation.conversation_id;
+        }
+        const requestedConcernId = req.body.concernContext?.concernId;
+        if (requestedConcernId && !continuation.action.options?.some(o=>o.concernId === requestedConcernId)) {
+          return res.status(404).json({success:false,message:'Concern conversation not found'});
+        }
+        const turn = {user_id:parseInt(user_id),conversation_id:currentConversationId,userMessage,assistantReply:concernHandoff.storedReply,property_id:selectedPropertyId,action:null,evidence_scope:{kind:'private',concern:true},is_saved};
+        // Persist only the question and private scope; generated private evidence is never stored.
+        const savedChat = continuation ? await continuation.update(turn) : await ChatHistory.create(turn);
+        let result = await concernHandoff.execute(user_id,selectedPropertyId,userMessage,requestedConcernId);
+        if(result.action) await savedChat.update({action:{...result.action,options:result.action.options.map(({concernId})=>({concernId}))}});
+        result = await concernHandoff.execute(user_id,selectedPropertyId,userMessage,requestedConcernId);
+        const actions = result.action ? [result.action] : [];
+        const safeChat = {...savedChat.toJSON(),assistantReply:result.assistantReply,actions};
+        return res.status(201).json({success:true,data:{conversation_id:currentConversationId,savedChat:safeChat,chatHistory:[safeChat],actions,concernAccount:result,is_saved}});
       }
       if (selectedPropertyId) {
         const handover=await require('../../services/askHomeHandover').execute(user_id,selectedPropertyId,userMessage);

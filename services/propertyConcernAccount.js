@@ -106,8 +106,8 @@ function createConcernAccountService({
     }
     return result;
   }
-  async function readAccount(principalId, propertyId, concernId) {
-    return sequelize.transaction(async (transaction) => {
+  async function readAccount(principalId, propertyId, concernId, existingTransaction) {
+    const read = async (transaction) => {
       // One final locked batch covers all sources and associations, rather than
       // accepting sequential per-source snapshots with different access epochs.
       await resolver.resolveAccess({ principalId, propertyId, transaction, lock: true });
@@ -172,6 +172,7 @@ function createConcernAccountService({
             revision: row.revision,
             disputed: a.decision === "disputed",
             sourceText: context.source.text,
+            documentName: context.source.documentName,
             workflow:
               a.decision === "confirmed"
                 ? await workflow(principalId, propertyId, a, context.source, transaction)
@@ -191,7 +192,8 @@ function createConcernAccountService({
           ) || String(a.associationId).localeCompare(String(b.associationId)),
       );
       return { concernId, propertyId, assertions };
-    });
+    };
+    return existingTransaction ? read(existingTransaction) : sequelize.transaction(read);
   }
   return { readAccount };
 }
