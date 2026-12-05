@@ -64,6 +64,7 @@ function createConcernEvidenceResolver({
     return {
       id: source.id,
       documentId: source.user_document_id,
+      documentName: document.name,
       propertyDocumentId: source.property_document_id,
       propertyId,
       readable: true,

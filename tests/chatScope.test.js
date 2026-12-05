@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const scope = require('../services/chatScope');
 
-function fixture() {
+function fixture(concernService) {
   const rows = [], modelCalls = [], retrievalCalls = [], searchCalls = [];
   let choices = [{id:10,label:'First home'},{id:20,label:'Second home'}];
   const revoked = new Set();
@@ -15,7 +15,7 @@ function fixture() {
     findOne:async({where})=>rows.find(row=>row.id===where.id && row.user_id===where.user_id),
     findAndCountAll:async({where})=>({count:rows.filter(row=>row.user_id===where.user_id).length,rows:rows.filter(row=>row.user_id===where.user_id)}),
     create:async value=>{
-      const row={...value,id:rows.length+1,update:async value=>{Object.assign(row,value);return row;}};
+      const row={...value,id:rows.length+1,toJSON(){return {...this};},update:async value=>{Object.assign(row,value);return row;}};
       rows.push(row);return row;
     },
   };
@@ -23,6 +23,7 @@ function fixture() {
     if(revoked.has(Number(property))) throw Object.assign(Error('Property record not found'),{name:'UnifiedRetrievalAccessError',statusCode:404});
   };
   const deps = {
+    ...(concernService ? {'../../services/askConcernAccount':concernService} : {}),
     openai:class {constructor(){this.chat={completions:{create:async request=>{modelCalls.push(request);return {choices:[{message:{content:'Current authorised answer'}}]};}}};}},
     sequelize:{Op:{},QueryTypes:{SELECT:'SELECT'}},'../../config/env':{ai:{OpenAIKey:'test'}},
     '../../models/index':{User:{findByPk:async()=>({id:7})},ChatHistory:history},
@@ -156,4 +157,62 @@ test('home choices exclude future, expired and revoked relationships',async()=>{
   vm.runInNewContext(fs.readFileSync(require.resolve('../services/chatScope'),'utf8'),sandbox);
   const choices=await sandbox.module.exports.homeChoices(7);
   assert.deepEqual(Array.from(selectedIds),[10]);assert.equal(choices[0].label,'Eligible home');
+});
+
+
+test('concern history reread preserves saved state and unchanged safe marker',async()=>{
+  const handoff=require('../services/askConcernAccount');
+  let reads=0;
+  const f=fixture({...handoff,execute:async(_u,p,q,id,onResult)=>{
+    reads++;
+    const result={status:'answered',propertyId:p,concernId:'concern-a',assertions:[],assistantReply:'Fresh current evidence'};
+    await onResult(result,{LOCK:{UPDATE:'UPDATE'}});
+    return result;
+  }});
+  const initial=await f.call('handleChat',{userMessage:'What happened about the gutter staining?',propertyId:10,is_saved:true});
+  const row=f.rows[0];
+  let updates=0;
+  row.update=async value=>{updates++;Object.assign(row,value);return row;};
+  const resumed=await f.call('handleChat',{userMessage:row.userMessage,propertyId:10,concernContext:{chatHistoryId:row.id,concernId:'concern-a'}});
+  assert.equal(initial.status,201);assert.equal(resumed.status,201);
+  assert.equal(row.is_saved,true);assert.equal(updates,0);assert.equal(reads,2);
+  assert.equal(resumed.data.savedChat.assistantReply,'Fresh current evidence');
+  assert.equal(row.assistantReply,handoff.storedReply);
+});
+
+test('transient concern refresh leaves pending clarification and saved status intact',async()=>{
+  const handoff=require('../services/askConcernAccount');
+  let fail=false;
+  const f=fixture({...handoff,execute:async(_u,p,q,id,onResult)=>{
+    if(fail) throw Error('temporary source failure');
+    const result={status:'clarification',assertions:[],assistantReply:'Which concern?',action:{actionId:handoff.actionId,propertyId:p,options:[{concernId:'a',label:'Readable choice A'},{concernId:'b',label:'Readable choice B'}]}};
+    await onResult(result,{LOCK:{UPDATE:'UPDATE'}});return result;
+  }});
+  await f.call('handleChat',{userMessage:'What happened about the gutter staining?',propertyId:10,is_saved:true});
+  const row=f.rows[0], before=JSON.stringify(row);
+  fail=true;
+  const resumed=await f.call('handleChat',{userMessage:row.userMessage,propertyId:10,concernContext:{chatHistoryId:row.id}});
+  assert.equal(resumed.status,500);assert.equal(JSON.stringify(row),before);
+  const invalid=await f.call('handleChat',{userMessage:row.userMessage,propertyId:10,concernContext:{chatHistoryId:row.id,concernId:'not-offered'}});
+  assert.equal(invalid.status,404);assert.equal(JSON.stringify(row),before);
+});
+
+
+test('multi-home concern question upgrades original home-picker turn with resolved private scope',async()=>{
+  const handoff=require('../services/askConcernAccount');
+  const f=fixture({...handoff,execute:async(_u,p,q,id,onResult)=>{
+    const result={status:'answered',propertyId:p,concernId:'concern-a',assertions:[],assistantReply:'Fresh evidence for selected home'};
+    await onResult(result,{LOCK:{UPDATE:'UPDATE'}});return result;
+  }});
+  const question='What happened about the gutter staining?';
+  const initial=await f.call('handleChat',{userMessage:question,is_saved:true});
+  assert.equal(initial.data.homeContext.status,'property_required');
+  const row=f.rows[0];
+  const selected=await f.call('handleChat',{userMessage:question,propertyId:20,homeContext:{chatHistoryId:row.id}});
+  assert.equal(selected.status,201);assert.equal(f.rows.length,1);
+  assert.equal(row.userMessage,question);assert.equal(row.property_id,20);assert.equal(row.is_saved,true);
+  assert.equal(row.evidence_scope.kind,'private');assert.equal(row.evidence_scope.concern,true);
+  assert.equal(row.assistantReply,handoff.storedReply);assert.equal(row.action.actionId,'read_property_concern');
+  const resumed=await f.call('handleChat',{userMessage:question,propertyId:20,concernContext:{chatHistoryId:row.id,concernId:'concern-a'}});
+  assert.equal(resumed.status,201);assert.equal(f.rows.length,1);
 });
