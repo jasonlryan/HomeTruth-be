@@ -179,3 +179,20 @@ test('concern history reread preserves saved state and unchanged safe marker',as
   assert.equal(resumed.data.savedChat.assistantReply,'Fresh current evidence');
   assert.equal(row.assistantReply,handoff.storedReply);
 });
+
+test('transient concern refresh leaves pending clarification and saved status intact',async()=>{
+  const handoff=require('../services/askConcernAccount');
+  let fail=false;
+  const f=fixture({...handoff,execute:async(_u,p,q,id,onResult)=>{
+    if(fail) throw Error('temporary source failure');
+    const result={status:'clarification',assertions:[],assistantReply:'Which concern?',action:{actionId:handoff.actionId,propertyId:p,options:[{concernId:'a',label:'Readable choice A'},{concernId:'b',label:'Readable choice B'}]}};
+    await onResult(result,{LOCK:{UPDATE:'UPDATE'}});return result;
+  }});
+  await f.call('handleChat',{userMessage:'What happened about the gutter staining?',propertyId:10,is_saved:true});
+  const row=f.rows[0], before=JSON.stringify(row);
+  fail=true;
+  const resumed=await f.call('handleChat',{userMessage:row.userMessage,propertyId:10,concernContext:{chatHistoryId:row.id}});
+  assert.equal(resumed.status,500);assert.equal(JSON.stringify(row),before);
+  const invalid=await f.call('handleChat',{userMessage:row.userMessage,propertyId:10,concernContext:{chatHistoryId:row.id,concernId:'not-offered'}});
+  assert.equal(invalid.status,404);assert.equal(JSON.stringify(row),before);
+});
