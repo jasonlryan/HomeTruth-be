@@ -18,6 +18,10 @@ test('fixture address projection is stable, allowlisted, and supports compact po
   for (const row of result.matches) assert.deepEqual(Object.keys(row), ['id', 'address', 'postcode']);
   assert.equal(lookupAddresses('Flat 1 10 Demo Crescent').matches.length, 1);
   assert.equal(lookupAddresses('Flat 1 10 Demo Crescent').matches[0].id, 'demo-brighton:sibling-flat-1');
+  for (const q of ['Flat 10, 10 Demo Crescent', 'Flat 10 Demo Crescent', 'Flat 1a 10 Demo Crescent', 'Flat, 10 Demo Crescent', 'Flat', 'Unit 10 Demo Crescent']) {
+    assert.deepEqual(lookupAddresses(q), { matches: [], truncated: false }, q);
+  }
+  assert.equal(lookupAddresses('Unit 1 10 Demo Crescent').matches[0].id, 'demo-brighton:sibling-flat-1');
 });
 test('bounded results, invalid input and no-match behavior', () => {
   assert.equal(lookupAddresses('Brighton').matches.length, 20);
