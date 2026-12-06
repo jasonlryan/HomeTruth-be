@@ -3,7 +3,7 @@ const router = require('express').Router();
 const { assertDemoTarget } = require('../scripts/investor-demo/target');
 const { lookupAddresses } = require('../services/demoAddressLookup');
 
-router.use((req, res, next) => {
+router.use('/address-lookup', (req, res, next) => {
   // Reuse the dedicated local demo launcher settings. Fail closed elsewhere.
   try {
     if (process.env.NODE_ENV === 'production') return res.sendStatus(404);

@@ -4,7 +4,7 @@
 const fixture = require('../scripts/investor-demo/fixtures/brighton-addresses.json');
 const addresses = Object.freeze([
   ...fixture.map(({ id, address, postcode }) => Object.freeze({ id: `demo-brighton:${id}`, address, postcode })),
-  ...[1, 2].map(flat => Object.freeze({ id: `demo-brighton:1:flat-${flat}`, address: `Flat ${flat}, 12 Regency Square, Brighton`, postcode: 'BN1 2FG' })),
+  ...[1, 2].map(flat => Object.freeze({ id: `demo-brighton:sibling-flat-${flat}`, address: `Flat ${flat}, 10 Demo Crescent, Brighton`, postcode: 'BN1 1ZZ' })),
 ]);
 const LIMIT = 20;
 function normalize(value) {
@@ -21,7 +21,8 @@ function lookupAddresses(query) {
   const compact = normalized.replace(/ /g, '');
   const matches = addresses.filter(row => {
     const text = normalize(`${row.address} ${row.postcode}`);
-    return terms.every(term => text.split(' ').some(word => (/^\d+$/.test(term) ? word === term : word.startsWith(term)))) ||
+    const postcode = normalize(row.postcode).replace(/ /g, '');
+    return terms.every(term => text.split(' ').some(word => (/^\d+[a-z]?$/.test(term) ? word === term : word.startsWith(term))) || postcode.startsWith(term)) ||
       normalize(row.postcode).replace(/ /g, '').startsWith(compact);
   });
   return { matches: matches.slice(0, LIMIT), truncated: matches.length > LIMIT };

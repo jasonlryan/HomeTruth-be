@@ -8,12 +8,16 @@ const { assertDemoTarget } = require('../scripts/investor-demo/target');
 test('fixture address projection is stable, allowlisted, and supports compact postcodes and sibling flats', () => {
   const result = lookupAddresses('BN12FG');
   assert.equal(result.truncated, false);
-  assert.deepEqual(result.matches.map(row => row.id), ['demo-brighton:1', 'demo-brighton:1:flat-1', 'demo-brighton:1:flat-2']);
+  assert.deepEqual(result.matches.map(row => row.id), ['demo-brighton:1']);
   assert.deepEqual(lookupAddresses(' bn1 2fg '), result);
   assert.deepEqual(lookupAddresses('12 REGENCY'), result);
+  assert.deepEqual(lookupAddresses('12 Regency BN12FG'), result);
+  assert.deepEqual(lookupAddresses('12 BN1 2FG'), result);
+  assert.equal(lookupAddresses('12a Regency').matches.length, 0);
+  assert.deepEqual(lookupAddresses('BN11ZZ').matches.map(row => row.id), ['demo-brighton:sibling-flat-1', 'demo-brighton:sibling-flat-2']);
   for (const row of result.matches) assert.deepEqual(Object.keys(row), ['id', 'address', 'postcode']);
-  assert.equal(lookupAddresses('Flat 1 12 Regency').matches.length, 1);
-  assert.equal(lookupAddresses('Flat 1 12 Regency').matches[0].id, 'demo-brighton:1:flat-1');
+  assert.equal(lookupAddresses('Flat 1 10 Demo Crescent').matches.length, 1);
+  assert.equal(lookupAddresses('Flat 1 10 Demo Crescent').matches[0].id, 'demo-brighton:sibling-flat-1');
 });
 test('bounded results, invalid input and no-match behavior', () => {
   assert.equal(lookupAddresses('Brighton').matches.length, 20);
@@ -26,7 +30,7 @@ test('bounded results, invalid input and no-match behavior', () => {
 
 function route(environment) {
   const middleware = [], routes = new Map();
-  const router = { use: handler => middleware.push(handler), get: (url, handler) => routes.set(url, handler) };
+  const router = { use: (url, handler) => { assert.equal(url, '/address-lookup'); middleware.push(handler); }, get: (url, handler) => routes.set(url, handler) };
   const sandbox = { module: { exports: {} }, process: { env: environment }, require: name => {
     if (name === 'express') return { Router: () => router };
     if (name === '../scripts/investor-demo/target') return { assertDemoTarget };
@@ -51,7 +55,7 @@ test('demo route fails closed without database dependencies or access grants', (
   let payload, status;
   const response = { json: value => { payload = value; }, status: value => { status = value; return response; } };
   routes.get('/address-lookup')({ query: { q: 'BN12FG' } }, response);
-  assert.equal(payload.matches.length, 3);
+  assert.equal(payload.matches.length, 1);
   routes.get('/address-lookup')({ query: { q: [] } }, response);
   assert.equal(status, 400);
   assert.match(payload.error, /q must be a string/);
