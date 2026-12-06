@@ -172,6 +172,8 @@ async function locked(id, transaction) {
   return claim;
 }
 function receipt(c) {
+  const evidenceStatus = !c.evidence ? "missing" :
+    new Date(c.evidence_expires_at) > new Date() ? "submitted" : "expired";
   return {
     id: c.id,
     address_selection_id: c.address_selection_id,
@@ -179,14 +181,10 @@ function receipt(c) {
     postcode: fixture.postcode,
     relationship_type: c.relationship_type,
     status: c.status,
-    missing_evidence: c.evidence
+    missing_evidence: evidenceStatus === "submitted"
       ? null
-      : `Verified ${c.relationship_type} proof for this dwelling is required`,
-    evidence_status: c.evidence
-      ? new Date(c.evidence_expires_at) > new Date()
-        ? "submitted"
-        : "expired"
-      : "missing",
+      : `Current verified ${c.relationship_type} proof for this dwelling is required`,
+    evidence_status: evidenceStatus,
     review_reason: c.review_reason,
     review_history: (c.review_history || []).map((event) => ({
       decision: event.decision,
@@ -210,7 +208,8 @@ async function authorize(id, claim, transaction) {
   if (user.id !== claim.applicant_id) {
     try {
       await reviewer(id, transaction);
-    } catch {
+    } catch (error) {
+      if (error.status !== 403) throw error;
       fail(404, "Claim not found");
     }
   }

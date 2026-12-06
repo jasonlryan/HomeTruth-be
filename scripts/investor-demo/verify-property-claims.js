@@ -116,7 +116,10 @@ async function main() {
     assert.equal(finalHistory.filter(entry => entry.decision === 'approved').length, 1, 'Exactly one audited grant decision');
     await Claim.update({ evidence_expires_at: new Date(Date.now() - 1000) }, { where: { id: first.id } });
     await request(`${base}/${first.id}/access`, maya, 'GET', undefined, 403);
-    await request(`${base}/${first.id}/review`, reviewer, 'POST', { decision: 'approved', reason: 'Controlled proof review' }, 409);
+    const expired = await request(`${base}/${first.id}`, maya);
+    assert.equal(expired.evidence_status, 'expired');
+    assert.match(expired.missing_evidence, /Current verified tenant proof/);
+    await request(`${base}/${first.id}/review`, reviewer, 'POST', { decision: 'approved', reason: 'Checked controlled tenancy proof' }, 409);
     console.log('Verified real JWT/Express/MySQL claims: concurrent idempotency, automatic trusted evidence, competing private owner claim, reviewer-only approval, narrow access, expiry, no document or household grants.');
   } finally {
     if (server) await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
