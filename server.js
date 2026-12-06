@@ -88,6 +88,7 @@ app.use('/api/partner-onboarding', partnerOnboardingRoutes);
 app.use('/api/pilot', pilotFeedbackRoutes);
 app.use('/api/properties', propertyRoutes);
 app.use('/api/demo', require('./routes/demoAddressLookupRoutes'));
+app.use('/api/demo/property-claims', require('./routes/demoPropertyClaimRoutes'));
 app.use('/api/admin/dashboard', adminDashboardRoutes);
 app.use('/api/admin/users', adminDataRoutes);
 app.use('/api/admin/investor-demo', require('./routes/admin/investorDemoRoutes'));
