@@ -2,6 +2,7 @@
 // Synthetic claims deliberately do not create PropertyPerson authority. The only
 // granted read is access(), an allowlisted claim receipt; existing home APIs deny it.
 const crypto = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
 const db = require("../config/database");
 const Claim = require("../models/demoPropertyClaim");
 const User = require("../models/User");
@@ -320,7 +321,7 @@ async function addEvidence(id, claimId, body) {
         : null;
     if (!evidence)
       fail(422, "No independently seeded role evidence is available");
-    if (c.evidence && JSON.stringify(c.evidence) === JSON.stringify(evidence))
+    if (c.evidence && isDeepStrictEqual(c.evidence, evidence))
       return receipt(c);
     c.evidence = evidence;
     c.evidence_expires_at = proofExpiresAt;
@@ -341,11 +342,7 @@ async function review(id, claimId, body) {
   )
     fail(400, "A meaningful review reason is required");
   body = { ...body, reason: body.reason.trim() };
-  if (
-    !["approved", "rejected", "needs_more_evidence"].includes(body.decision) ||
-    (body.reason !== undefined &&
-      (typeof body.reason !== "string" || body.reason.length > 500))
-  )
+  if (!["approved", "rejected", "needs_more_evidence"].includes(body.decision))
     fail(400, "Invalid review decision");
   return db.transaction(async (transaction) => {
     await reviewer(id, transaction);
@@ -402,11 +399,15 @@ async function reviewQueue(id) {
       where: { status: ["pending", "needs_more_evidence"] },
       transaction,
     });
+    const applicants = await User.findAll({
+      where: { id: [...new Set(rows.map((row) => row.applicant_id))] },
+      attributes: ["id", "first_name", "last_name", "email"],
+      transaction,
+    });
+    const byId = new Map(applicants.map((user) => [user.id, user]));
     const claims = [];
     for (const row of rows) {
-      const applicant = await User.findByPk(row.applicant_id, {
-        transaction,
-      });
+      const applicant = byId.get(row.applicant_id);
       claims.push({
         ...receipt(row),
         applicant: {
