@@ -23,14 +23,19 @@ function lookupAddresses(query) {
   const unit = normalized.match(/(?:^| )(?:flat|unit|apartment)(?: ([a-z0-9]+))?(?: |$)/);
   const remainingTerms = unit ? normalize(normalized.replace(unit[0], ' ')).split(' ').filter(Boolean) : terms;
   const matches = addresses.filter(row => {
-    const text = normalize(`${row.address} ${row.postcode}`);
-    if (unit) {
-      const candidateUnit = normalize(row.address).match(/(?:^| )(?:flat|unit|apartment) ([a-z0-9]+)(?: |$)/);
-      if (!unit[1] || !candidateUnit || candidateUnit[1] !== unit[1]) return false;
-    }
-    const postcode = normalize(row.postcode).replace(/ /g, '');
-    return remainingTerms.every(term => text.split(' ').some(word => (/^\d+[a-z]?$/.test(term) ? word === term : word.startsWith(term))) || postcode.startsWith(term)) ||
-      normalize(row.postcode).replace(/ /g, '').startsWith(compact);
+    const address = normalize(row.address);
+    const candidateUnit = address.match(/(?:^| )(?:flat|unit|apartment) ([a-z0-9]+)(?: |$)/);
+    if (unit && (!unit[1] || !candidateUnit || candidateUnit[1] !== unit[1])) return false;
+    // Consume the candidate unit too; it cannot satisfy a requested building number.
+    const building = candidateUnit ? address.replace(candidateUnit[0], ' ') : address;
+    const addressWords = normalize(building).split(' ');
+    const postcodeWords = normalize(row.postcode).split(' ');
+    const postcode = postcodeWords.join('');
+    return remainingTerms.every(term => {
+      if (/^\d+[a-z]?$/.test(term)) return addressWords.includes(term);
+      return addressWords.some(word => word.startsWith(term)) ||
+        postcodeWords.some(word => word.startsWith(term)) || postcode.startsWith(term);
+    }) || postcode.startsWith(compact);
   });
   return { matches: matches.slice(0, LIMIT), truncated: matches.length > LIMIT };
 }

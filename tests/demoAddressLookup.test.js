@@ -18,7 +18,7 @@ test('fixture address projection is stable, allowlisted, and supports compact po
   for (const row of result.matches) assert.deepEqual(Object.keys(row), ['id', 'address', 'postcode']);
   assert.equal(lookupAddresses('Flat 1 10 Demo Crescent').matches.length, 1);
   assert.equal(lookupAddresses('Flat 1 10 Demo Crescent').matches[0].id, 'demo-brighton:sibling-flat-1');
-  for (const q of ['Flat 10, 10 Demo Crescent', 'Flat 10 Demo Crescent', 'Flat 1a 10 Demo Crescent', 'Flat, 10 Demo Crescent', 'Flat', 'Unit 10 Demo Crescent']) {
+  for (const q of ['Flat 10, 10 Demo Crescent', 'Flat 10 Demo Crescent', 'Flat 1a 10 Demo Crescent', 'Flat, 10 Demo Crescent', 'Flat', 'Unit 10 Demo Crescent', 'Flat 1, 1 Demo Crescent', 'Flat 1, 2 Demo Crescent', 'Flat 2, 1 Demo Crescent', 'Flat 1, 1 Demo Crescent BN11ZZ', 'Flat 1, 11 Demo Crescent']) {
     assert.deepEqual(lookupAddresses(q), { matches: [], truncated: false }, q);
   }
   assert.equal(lookupAddresses('Unit 1 10 Demo Crescent').matches[0].id, 'demo-brighton:sibling-flat-1');
@@ -63,4 +63,15 @@ test('demo route fails closed without database dependencies or access grants', (
   routes.get('/address-lookup')({ query: { q: [] } }, response);
   assert.equal(status, 400);
   assert.match(payload.error, /q must be a string/);
+});
+
+test('every fixture and sibling full address with postcode roundtrips to its stable selection id', () => {
+  const rows = require('../scripts/investor-demo/fixtures/brighton-addresses.json').map(row => ({ ...row, id: `demo-brighton:${row.id}` }));
+  for (const flat of [1, 2]) rows.push({ id: `demo-brighton:sibling-flat-${flat}`, address: `Flat ${flat}, 10 Demo Crescent, Brighton`, postcode: 'BN1 1ZZ' });
+  assert.equal(rows.length, 1002);
+  for (const row of rows) {
+    for (const q of [row.address, `${row.address} ${row.postcode}`, `${row.address} ${row.postcode.replace(/ /g, '')}`]) {
+      assert.ok(lookupAddresses(q).matches.some(match => match.id === row.id), `${row.id}: ${q}`);
+    }
+  }
 });
