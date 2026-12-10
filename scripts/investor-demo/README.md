@@ -326,6 +326,10 @@ avoid duplicate plans and statement revisions, and receipt/people lookup avoids
 duplicate uploads or relationships. A changed or withdrawn fixture is not reset;
 use a separate demo project for a fresh lifecycle rehearsal.
 
+## Permanent main demo startup
+
+See [MAIN-DEMO.md](MAIN-DEMO.md) for the guarded KAN-58 frontend/API launcher, private configuration and coordinated restart procedure.
+
 ### KAN-27 synthetic sale review
 
 After normal isolated demo setup/migrations, explicitly seed a second Maya home:
