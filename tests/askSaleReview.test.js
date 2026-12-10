@@ -26,3 +26,12 @@ test('authenticated Ask enforces property membership before resolving sale and b
  const result=await request();assert.equal(result.status,201);assert.equal(result.payload.data.saleResult.components[0].outcome,'included');assert.equal(created[0].property_id,42);assert.equal(created[0].evidence_scope.kind,'private');
  denied=true;const blocked=await request();assert.ok(blocked.status>=400);assert.equal(reads,1,'revoked membership never reaches sale records');assert.equal(created.length,1);
 });
+test('sale service uses current permission-filtered facts and propagates access denial',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');let denied=false,calls=[];
+ const sandbox={module:{exports:{}},require:name=>{assert.equal(name,'./propertyFactService');return {listPropertyFacts:async(user,home)=>{calls.push([user,home]);if(denied)throw new Error('Property record not found');return {facts:[]};}};}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../services/askSaleReview.js'),'utf8'),sandbox);
+ const execute=sandbox.module.exports.execute;
+ const r=await execute(7,42,'Does the sale include the flat and garage?');assert.ok(r.components.every(c=>c.outcome==='unresolved'));assert.deepEqual(calls,[[7,42]]);
+ denied=true;await assert.rejects(execute(8,42,'Does the sale include the flat and garage?'),/not found/);
+ assert.equal(await execute(7,42,'What is a garage sale?'),null);assert.equal(calls.length,2);
+});

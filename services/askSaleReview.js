@@ -31,13 +31,13 @@ function review(facts, propertyId) {
       : `The recorded sale ${outcome === "included" ? "includes" : "excludes"} the ${component} under title ${title.value.titleNumber}.`;
     return {component,outcome,verificationStatus:outcome === "unresolved" ? "unresolved" : "evidence_verified",
       ...(outcome !== "unresolved" ? {titleNumber:title.value.titleNumber} : {}),sources,
-      intentFactId:intent?.id || null,answer};
+      intentFactId:intent?.id || null,transferIntent:intent?.value.intent || null,answer};
   });
   const synthetic = relevant.some(f => f.value?.synthetic === true);
   const scope = "HomeTruth-only homeowner review; not a legal ownership determination";
   const assistantReply = (synthetic ? "Synthetic demonstration records.\n\n" : "") + components.map(c =>
     c.answer + c.sources.map(s => `\nSource: ${s.label}${s.date ? ` (${s.date})` : ""}, fact ${s.factId}: “${s.excerpt}”`).join("") +
-    (c.intentFactId ? `\nTransfer intent: separately confirmed record, fact ${c.intentFactId}.` : "")
+    (c.intentFactId ? `\nTransfer intent: ${c.transferIntent} (separately confirmed record, fact ${c.intentFactId}).` : "")
   ).join("\n\n") + `\n\n${scope}.`;
   return {propertyId,synthetic,scope,components,assistantReply};
 }
