@@ -325,3 +325,23 @@ The additive command can be repeated with the same inputs. Stable operation keys
 avoid duplicate plans and statement revisions, and receipt/people lookup avoids
 duplicate uploads or relationships. A changed or withdrawn fixture is not reset;
 use a separate demo project for a fresh lifecycle rehearsal.
+
+### KAN-27 synthetic sale review
+
+After normal isolated demo setup/migrations, explicitly seed a second Maya home:
+
+```sh
+source scripts/investor-demo/demo-env.sh
+load_demo_settings
+DEMO_SALE_SEED=synthetic-only node scripts/investor-demo/seed-sale.js
+```
+
+Run this only against the chosen isolated demo project. It adds an identified
+synthetic flat with separate title coverage and owner-confirmed transfer intent
+for the flat and garage. It preserves Maya's original terraced home and history.
+The seed is idempotent and is never called by API startup. Sign in as Maya,
+select “Synthetic sale flat, 20 Alder Walk”, then type “Does the sale include both
+the flat and garage?” in normal Ask. Title evidence and intent are read through
+the same permission-filtered property fact reader as other property records.
+Missing, disputed, ambiguous, unreadable or mismatched evidence remains unresolved.
+The result is a bounded homeowner review and makes no legal title determination.
