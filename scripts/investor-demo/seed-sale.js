@@ -4,8 +4,14 @@ const {assertDemoTarget} = require('./target');
 async function seedSale(db) {
   const [[maya]] = await db.query("SELECT id FROM users WHERE id=1001 AND email='maya.demo@example.invalid'");
   if (!maya) throw new Error('Seed Maya demo first');
-  const [[existing]] = await db.query("SELECT id FROM properties WHERE source_ref='maya-demo:sale-flat:v1'");
-  if (existing) return existing.id;
+  const [[existing]] = await db.query("SELECT id,property_type,created_by_user_id FROM properties WHERE source_ref='maya-demo:sale-flat:v1'");
+  if (existing) {
+    const [[owner]] = await db.query("SELECT id FROM property_people WHERE property_id=? AND user_id=1001 AND relationship_type='owner' AND relationship_status='active'",[existing.id]);
+    const [[facts]] = await db.query("SELECT COUNT(*) n FROM property_facts WHERE property_id=? AND fact_namespace='title_review' AND is_current=1",[existing.id]);
+    if (existing.property_type !== 'flat' || existing.created_by_user_id !== 1001 || !owner || facts.n !== 4)
+      throw new Error('Existing sale fixture conflicts or is incomplete; no records changed');
+    return existing.id;
+  }
   const [home] = await db.query("INSERT INTO properties (property_type,lifecycle_status,source_type,source_ref,created_by_user_id) VALUES ('flat','active','import','maya-demo:sale-flat:v1',1001)");
   const id = home.insertId;
   await db.query("INSERT INTO property_addresses (property_id,address_line_1,town_city,country,source_type,address_fingerprint) VALUES (?,'Synthetic sale flat, 20 Alder Walk','Exampleton','GB','import',?)",[id,'maya-demo-sale-flat-v1']);
