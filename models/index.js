@@ -31,6 +31,7 @@ const PropertyPerson = require("./propertyPerson");
 const PropertyDocument = require("./propertyDocument");
 const EvidenceSource = require("./evidenceSource");
 const PropertyFact = require("./propertyFact");
+const PropertyPurchase = require("./propertyPurchase");
 const PropertyTask = require("./propertyTask");
 const PropertyConcern = require("./propertyConcern");
 const ConcernAssociation = require("./concernAssociation");
@@ -305,6 +306,32 @@ User.hasMany(EvidenceSource, {
 EvidenceSource.belongsTo(User, {
   foreignKey: "extracted_by_user_id",
   as: "extractedBy",
+});
+
+Property.hasMany(PropertyPurchase, {
+  foreignKey: "property_id",
+  as: "purchases",
+  onDelete: "CASCADE",
+});
+PropertyPurchase.belongsTo(Property, {
+  foreignKey: "property_id",
+  as: "property",
+  onDelete: "CASCADE",
+});
+PropertyPurchase.belongsTo(User, {
+  foreignKey: "reported_by_user_id",
+  as: "reporter",
+  onDelete: "CASCADE",
+});
+PropertyPurchase.belongsTo(PropertyDocument, {
+  foreignKey: "property_document_id",
+  as: "documentLink",
+  onDelete: "SET NULL",
+});
+PropertyPurchase.belongsTo(EvidenceSource, {
+  foreignKey: "evidence_source_id",
+  as: "evidenceSource",
+  onDelete: "SET NULL",
 });
 
 Property.hasMany(PropertyFact, {
@@ -760,6 +787,7 @@ module.exports = {
   PropertyDocument,
   EvidenceSource,
   PropertyFact,
+  PropertyPurchase,
   PropertyTask,
   PropertyConcern,
   ConcernAssociation,
