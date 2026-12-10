@@ -349,3 +349,42 @@ the flat and garage?” in normal Ask. Title evidence and intent are read throug
 the same permission-filtered property fact reader as other property records.
 Missing, disputed, ambiguous, unreadable or mismatched evidence remains unresolved.
 The result is a bounded homeowner review and makes no legal title determination.
+
+### Garage purchase and later Vault paperwork (KAN-27)
+
+A purchase is a separate acquisition record on the selected flat. It does not
+change the home's address, add a second home, or reuse a sale-intent fact as a
+purchase. The authoritative `property_purchases` row records the reporting person,
+reported buyer/date, title metadata and optional foreign keys to the actual
+`property_documents` link and `evidence_sources` row. Reports are private to their
+reporter and require a current home relationship. Paperwork is rechecked against
+the current owned Vault document on every read.
+
+The authenticated API is `/api/property-records/:propertyId/purchases`:
+
+- `GET`: `data.purchases` lists the current user's acquisition records.
+- `POST`: `{idempotencyKey, label, buyerName?, purchasedOn?, titleNumber?}` returns
+  `data.purchase`. Repeating a key with the same report returns the same record;
+  reusing the key for a different report returns 409.
+- `PATCH /:purchaseId`: `{version, titleNumber?, documentId?}` records later title
+  metadata or links an actual authorized Vault document. An identical retry does
+  not create another link. A conflicting stale update returns 409.
+
+The PDF `fixtures/synthetic-garage-purchase.pdf` is visibly fictional. It names
+Maya Demo, Rear garage G1 and title TEST-GARAGE-02. Upload it through the normal
+Vault flow only in an authorized isolated rehearsal; no migration or API startup
+imports it. Its generator is `fixtures/create-garage-purchase.py`.
+
+Rehearse normal Ask before paperwork and after linking it with “What do we have
+on record about my garage?” The answer attributes the report and title to the
+user, then quotes readable paperwork with a link to the actual Vault preview.
+Processing paperwork remains linked and is described as processing. Removed or
+inaccessible sources lose their quotations without removing the reported
+purchase. Multiple acquisitions require a specific label, title or `purchase ID`.
+A source mention is not treated as a buyer-role, completed-purchase or current
+registration verification.
+
+The migration is additive. Its unique composite key is created in the same MySQL
+DDL statement as the table. MySQL DDL is not transactionally rolled back with the
+Sequelize metadata update: take the usual consistent backup before applying it.
+The down migration refuses to drop a table containing any purchase history.

@@ -329,7 +329,7 @@ const chatController = {
           maxSavedConversations:3}});
       }
 
-      if (!selectedPropertyId && !assistanceIntent && (chatScope.isHomeQuestion(userMessage) || require("../../services/askSaleReview").isSaleRequest(userMessage) || concernHandoff.isConcernRequest(userMessage))) {
+      if (!selectedPropertyId && !assistanceIntent && (chatScope.isHomeQuestion(userMessage) || require("../../services/askGaragePurchase").isPurchaseRequest(userMessage) || require("../../services/askSaleReview").isSaleRequest(userMessage) || concernHandoff.isConcernRequest(userMessage))) {
         const properties = await chatScope.homeChoices(user_id);
         if (properties.length === 1) {
           selectedPropertyId = properties[0].id;
@@ -372,6 +372,26 @@ const chatController = {
         const actions = result.action ? [result.action] : safeAction?.actionId === 'read_property_concern' ? [safeAction] : [];
         const safeChat = {...savedChat.toJSON(),assistantReply:result.assistantReply,actions};
         return res.status(201).json({success:true,data:{conversation_id:currentConversationId,savedChat:safeChat,chatHistory:[safeChat],actions,concernAccount:result,is_saved}});
+      }
+      if (selectedPropertyId) {
+        const purchaseResult = await require('../../services/askGaragePurchase').execute(
+          user_id, selectedPropertyId, userMessage
+        );
+        if (purchaseResult) {
+          const turn = {
+            user_id: parseInt(user_id), conversation_id: currentConversationId,
+            userMessage, assistantReply: purchaseResult.assistantReply,
+            property_id: selectedPropertyId,
+            evidence_scope: {kind: 'private', purchase: true}, is_saved
+          };
+          const savedChat = homeContinuation
+            ? await homeContinuation.update(turn)
+            : await ChatHistory.create(turn);
+          return res.status(201).json({success: true, data: {
+            conversation_id: currentConversationId, savedChat,
+            chatHistory: [savedChat], purchaseResult, is_saved
+          }});
+        }
       }
       if (selectedPropertyId) {
         const saleResult = await require('../../services/askSaleReview').execute(user_id, selectedPropertyId, userMessage);
