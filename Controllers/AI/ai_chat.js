@@ -329,7 +329,7 @@ const chatController = {
           maxSavedConversations:3}});
       }
 
-      if (!selectedPropertyId && !assistanceIntent && (chatScope.isHomeQuestion(userMessage) || concernHandoff.isConcernRequest(userMessage))) {
+      if (!selectedPropertyId && !assistanceIntent && (chatScope.isHomeQuestion(userMessage) || require("../../services/askSaleReview").isSaleRequest(userMessage) || concernHandoff.isConcernRequest(userMessage))) {
         const properties = await chatScope.homeChoices(user_id);
         if (properties.length === 1) {
           selectedPropertyId = properties[0].id;
@@ -372,6 +372,15 @@ const chatController = {
         const actions = result.action ? [result.action] : safeAction?.actionId === 'read_property_concern' ? [safeAction] : [];
         const safeChat = {...savedChat.toJSON(),assistantReply:result.assistantReply,actions};
         return res.status(201).json({success:true,data:{conversation_id:currentConversationId,savedChat:safeChat,chatHistory:[safeChat],actions,concernAccount:result,is_saved}});
+      }
+      if (selectedPropertyId) {
+        const saleResult = await require('../../services/askSaleReview').execute(user_id, selectedPropertyId, userMessage);
+        if (saleResult) {
+          const turn = {user_id:parseInt(user_id),conversation_id:currentConversationId,userMessage,
+            assistantReply:saleResult.assistantReply,property_id:selectedPropertyId,evidence_scope:{kind:'private',sale:true},is_saved};
+          const savedChat = homeContinuation ? await homeContinuation.update(turn) : await ChatHistory.create(turn);
+          return res.status(201).json({success:true,data:{conversation_id:currentConversationId,savedChat,chatHistory:[savedChat],saleResult,is_saved}});
+        }
       }
       if (selectedPropertyId) {
         const handover=await require('../../services/askHomeHandover').execute(user_id,selectedPropertyId,userMessage);
