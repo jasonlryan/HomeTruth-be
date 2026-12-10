@@ -135,3 +135,7 @@ required for that path. Embeddings use optional OPENAI_EMBEDDINGS_API_KEY and
 otherwise the same OpenAI key. Preserve any existing policy/model overrides in
 apiEnv. This launcher neither tests credential validity remotely nor invokes a
 lookup. Normal scoped confirmation and admission checks remain in the API.
+
+The CLI itself must be invoked directly from the permanent backend main checkout.
+A launcher copied into a feature checkout or reached through a symlink is refused
+before private configuration is read, even when passed the permanent config path.

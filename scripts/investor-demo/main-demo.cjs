@@ -6,6 +6,13 @@ const cp = require('node:child_process');
 const net = require('node:net');
 
 const fail = message => { throw new Error(message); };
+const permanentRoot = () => path.join(require('node:os').homedir(), 'Developer', 'HomeTruth', 'demo-main');
+function launcherSource(demoRoot, invokedFile) {
+  const expected = path.join(demoRoot, 'backend', 'scripts', 'investor-demo', 'main-demo.cjs');
+  if (path.resolve(invokedFile) !== expected || fs.realpathSync(invokedFile) !== expected) {
+    fail('Invoke the launcher directly from the permanent demo-main/backend main checkout; feature copies and symlinks are refused');
+  }
+}
 function privateFile(file) {
   if (fs.realpathSync(file) !== path.resolve(file) || fs.lstatSync(file).isSymbolicLink()) fail('Private configuration files must not use symlinks: ' + file);
   const stat = fs.statSync(file);
@@ -30,12 +37,12 @@ function checkout(root, service, demoRoot) {
   const entry = service === 'backend' ? 'dotenv' : 'react-scripts/scripts/start.js';
   within(root, require.resolve(entry, { paths: [root] }));
 }
-function readConfig(configPath, permanentRoot = path.join(require('node:os').homedir(), 'Developer', 'HomeTruth', 'demo-main')) {
+function readConfig(configPath, expectedRoot = permanentRoot()) {
   privateFile(configPath);
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   const runtime = path.dirname(fs.realpathSync(configPath));
   const demoRoot = path.dirname(runtime);
-  if (demoRoot !== fs.realpathSync(permanentRoot)) fail('Config must belong to the permanent HomeTruth/demo-main root');
+  if (demoRoot !== fs.realpathSync(expectedRoot)) fail('Config must belong to the permanent HomeTruth/demo-main root');
   if (path.basename(runtime) !== 'runtime' || path.basename(demoRoot) !== 'demo-main') fail('Config belongs in persistent demo-main/runtime');
   const file = name => {
     if (!config[name] || path.isAbsolute(config[name])) fail(name + ' must name a file relative to runtime');
@@ -111,6 +118,7 @@ function freePort(port) {
 async function main(args) {
   const [service, configPath, option] = args;
   if (!['backend', 'frontend'].includes(service) || !configPath || (option && !['--preflight', '--check-config'].includes(option))) fail('Usage: node main-demo.cjs backend|frontend /path/to/demo-main/runtime/config.json [--preflight|--check-config]');
+  launcherSource(permanentRoot(), process.argv[1]);
   const settings = readConfig(configPath);
   // Check both siblings so a cutover cannot silently mix feature and main builds.
   for (const sibling of ['backend', 'frontend']) checkout(path.join(settings.demoRoot, sibling), sibling, settings.demoRoot);
@@ -125,5 +133,5 @@ async function main(args) {
   child.on('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', (code, signal) => { process.exitCode = code === null ? (signal ? 1 : 0) : code; });
 }
-module.exports = { checkout, readConfig, environment, freePort };
+module.exports = { checkout, readConfig, environment, freePort, launcherSource };
 if (require.main === module) main(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });

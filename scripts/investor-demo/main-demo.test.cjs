@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const cp = require('node:child_process');
 const net = require('node:net');
-const { checkout, readConfig, environment, freePort } = require('./main-demo.cjs');
+const { checkout, readConfig, environment, freePort, launcherSource } = require('./main-demo.cjs');
 function fixture(t) {
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'main-launcher-')));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
@@ -144,4 +144,25 @@ test('preserves explicit appliance admission choice with safe default and valida
   f.config.apiEnv.OPENAI_API_KEY = 'demo-disabled';
   f.write('config.json', JSON.stringify(f.config));
   assert.throws(() => readConfig(f.configPath, f.demoRoot), /configured OPENAI_API_KEY/);
+});
+
+test('launcher source rejects feature copies and symlink invocation before reading private configuration', t => {
+  const f = fixture(t);
+  const expected = path.join(f.demoRoot, 'backend', 'scripts', 'investor-demo', 'main-demo.cjs');
+  fs.mkdirSync(path.dirname(expected), { recursive: true });
+  fs.writeFileSync(expected, 'synthetic launcher');
+  assert.doesNotThrow(() => launcherSource(f.demoRoot, expected));
+  const feature = path.join(f.runtime, 'feature-launcher.cjs');
+  fs.writeFileSync(feature, 'synthetic feature copy');
+  assert.throws(() => launcherSource(f.demoRoot, feature), /feature copies and symlinks/);
+  const linked = path.join(f.runtime, 'linked-launcher.cjs');
+  fs.symlinkSync(expected, linked);
+  assert.throws(() => launcherSource(f.demoRoot, linked), /feature copies and symlinks/);
+  fs.unlinkSync(expected);
+  fs.symlinkSync(feature, expected);
+  assert.throws(() => launcherSource(f.demoRoot, expected), /feature copies and symlinks/);
+  // Even a genuine permanent-config argument cannot authorize this feature copy.
+  const result = cp.spawnSync(process.execPath, [path.join(__dirname, 'main-demo.cjs'), 'backend', f.configPath, '--check-config'], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Invoke the launcher directly/);
 });
