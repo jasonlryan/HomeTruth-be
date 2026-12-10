@@ -7,6 +7,7 @@ const net = require('node:net');
 
 const fail = message => { throw new Error(message); };
 function privateFile(file) {
+  if (fs.realpathSync(file) !== path.resolve(file) || fs.lstatSync(file).isSymbolicLink()) fail('Private configuration files must not use symlinks: ' + file);
   const stat = fs.statSync(file);
   if (!stat.isFile() || (stat.mode & 0o077)) fail('Private configuration files must have mode 0600: ' + file);
   return file;
@@ -45,9 +46,12 @@ function readConfig(configPath, permanentRoot = path.join(require('node:os').hom
     return resolved;
   };
   if (!config.apiEnv || !config.apiEnv.DB_NAME || !config.apiEnv.DB_HOST || !config.apiEnv.DB_PORT || !config.apiEnv.DB_USER) fail('Explicit existing database settings required in apiEnv');
-  if (config.apiEnv.DB_NAME !== 'hometruth_investor_demo' || config.apiEnv.DB_HOST !== '127.0.0.1' || String(config.apiEnv.DB_PORT) !== '3360' ||
+  if (config.apiEnv.DB_USER !== 'investor_demo' || config.apiEnv.DB_NAME !== 'hometruth_investor_demo' || config.apiEnv.DB_HOST !== '127.0.0.1' || String(config.apiEnv.DB_PORT) !== '3360' ||
       config.apiEnv.QDRANT_URL !== 'http://127.0.0.1:6360' || config.apiEnv.QDRANT_COLLECTION_NAME !== 'investor_demo_documents' ||
       config.apiEnv.QDRANT_USER_DOCUMENTS_COLLECTION !== 'investor_demo_user_documents') fail('Use the established loopback investor database and Qdrant collections');
+  for (const key of ['DB_PASSWORD', 'SENDGRID_API_KEY', 'OPENAI_API_KEY', 'APP_NAME', 'AGENCY_REF', 'CLIENT_ID', 'CLIENT_SECRET']) {
+    if (typeof config.apiEnv[key] !== 'string' || !config.apiEnv[key].trim()) fail('Missing required API configuration: ' + key);
+  }
   for (const key of ['mayaPassword']) if (!config[key]) fail('Missing ' + key);
   const jwtFile = file('jwtFile');
   const jwt = fs.readFileSync(jwtFile, 'utf8').trim();
@@ -57,7 +61,7 @@ function readConfig(configPath, permanentRoot = path.join(require('node:os').hom
   if (!/^LOCAL_ADMIN_EMAIL=.+/m.test(admin) || !/^LOCAL_ADMIN_PASSWORD=.+/m.test(admin)) fail('Admin file needs LOCAL_ADMIN_EMAIL and LOCAL_ADMIN_PASSWORD');
   const partnerFile = file('partnerFile');
   const partner = JSON.parse(fs.readFileSync(partnerFile, 'utf8'));
-  if (partner.synthetic !== true || !Number.isSafeInteger(partner.programmeId) || partner.programmeId < 1 || !partner.programmeKey || !partner.staff || !partner.password) fail('Valid synthetic partner role fixture required');
+  if (partner.synthetic !== true || !Number.isSafeInteger(partner.programmeId) || partner.programmeId < 1 || partner.programmeKey !== 'ht331-synthetic-evidence-v1' || !partner.staff || !partner.password) fail('Valid synthetic partner role fixture required');
   config.approvedProgrammeIds = String(partner.programmeId);
   return { config, demoRoot, runtime, jwt, adminFile, partnerFile };
 }

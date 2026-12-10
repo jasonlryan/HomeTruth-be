@@ -16,8 +16,8 @@ function fixture(t) {
   const write = (name, value) => fs.writeFileSync(path.join(runtime, name), value, { mode: 0o600 });
   write('jwt', 'x'.repeat(48));
   write('admin.env', 'LOCAL_ADMIN_EMAIL=admin.demo@example.invalid\nLOCAL_ADMIN_PASSWORD=synthetic-test-password\n');
-  write('partner.json', JSON.stringify({ synthetic: true, programmeId: 5, programmeKey: 'test', staff: [{}], password: 'synthetic' }));
-  const config = { apiEnv: { DB_NAME: 'hometruth_investor_demo', DB_HOST: '127.0.0.1', DB_PORT: '3360', DB_USER: 'demo', QDRANT_URL: 'http://127.0.0.1:6360', QDRANT_COLLECTION_NAME: 'investor_demo_documents', QDRANT_USER_DOCUMENTS_COLLECTION: 'investor_demo_user_documents', OPENAI_API_KEY: 'synthetic-test-key' },
+  write('partner.json', JSON.stringify({ synthetic: true, programmeId: 5, programmeKey: 'ht331-synthetic-evidence-v1', staff: [{}], password: 'synthetic' }));
+  const config = { apiEnv: { DB_NAME: 'hometruth_investor_demo', DB_HOST: '127.0.0.1', DB_PORT: '3360', DB_USER: 'investor_demo', DB_PASSWORD: 'synthetic-password', SENDGRID_API_KEY: 'SG.demo-disabled', APP_NAME: 'HomeTruth', AGENCY_REF: 'demo', CLIENT_ID: 'demo', CLIENT_SECRET: 'demo', QDRANT_URL: 'http://127.0.0.1:6360', QDRANT_COLLECTION_NAME: 'investor_demo_documents', QDRANT_USER_DOCUMENTS_COLLECTION: 'investor_demo_user_documents', OPENAI_API_KEY: 'synthetic-test-key' },
     jwtFile: 'jwt', adminFile: 'admin.env', partnerFile: 'partner.json', mayaPassword: 'synthetic-maya', buyerPassword: 'synthetic-buyer', approvedProgrammeIds: '5' };
   write('config.json', JSON.stringify(config));
   return { demoRoot, runtime, config, configPath: path.join(runtime, 'config.json'), write };
@@ -86,4 +86,39 @@ test('busy-port guard uses an ephemeral test port and leaves listener intact', a
   t.after(() => server.close());
   await assert.rejects(freePort(server.address().port), /busy/);
   assert.equal(server.listening, true);
+});
+
+test('rejects unrelated DB identities, programme fixtures and missing API integration settings', t => {
+  const f = fixture(t);
+  f.config.apiEnv.DB_USER = 'root';
+  f.write('config.json', JSON.stringify(f.config));
+  assert.throws(() => readConfig(f.configPath, f.demoRoot), /loopback investor/);
+  f.config.apiEnv.DB_USER = 'investor_demo';
+  for (const key of ['DB_PASSWORD', 'SENDGRID_API_KEY', 'OPENAI_API_KEY', 'APP_NAME', 'AGENCY_REF', 'CLIENT_ID', 'CLIENT_SECRET']) {
+    const original = f.config.apiEnv[key];
+    delete f.config.apiEnv[key];
+    f.write('config.json', JSON.stringify(f.config));
+    assert.throws(() => readConfig(f.configPath, f.demoRoot), new RegExp(key));
+    f.config.apiEnv[key] = original;
+  }
+  f.write('config.json', JSON.stringify(f.config));
+  const partner = JSON.parse(fs.readFileSync(path.join(f.runtime, 'partner.json'), 'utf8'));
+  partner.programmeKey = 'unrelated-fixture';
+  f.write('partner.json', JSON.stringify(partner));
+  assert.throws(() => readConfig(f.configPath, f.demoRoot), /synthetic partner/);
+});
+test('rejects private runtime credentials symlinked to temporary external targets', t => {
+  const f = fixture(t);
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'external-main-credential-'));
+  t.after(() => fs.rmSync(external, { recursive: true, force: true }));
+  for (const name of ['jwt', 'admin.env', 'partner.json', 'config.json']) {
+    const original = fs.readFileSync(path.join(f.runtime, name));
+    const target = path.join(external, name);
+    fs.writeFileSync(target, original, { mode: 0o600 });
+    fs.unlinkSync(path.join(f.runtime, name));
+    fs.symlinkSync(target, path.join(f.runtime, name));
+    assert.throws(() => readConfig(f.configPath, f.demoRoot), /symlinks/);
+    fs.unlinkSync(path.join(f.runtime, name));
+    f.write(name, original);
+  }
 });

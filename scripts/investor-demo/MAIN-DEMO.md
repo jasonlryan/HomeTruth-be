@@ -35,10 +35,16 @@ uses placeholders, not operational credentials:
     "DB_HOST": "127.0.0.1",
     "DB_PORT": "3360",
     "DB_NAME": "hometruth_investor_demo",
-    "DB_USER": "<existing database user>",
+    "DB_USER": "investor_demo",
     "DB_PASSWORD": "<existing database password>",
     "APP_NAME": "HomeTruth",
     "SSL": "false",
+    "SENDGRID_API_KEY": "SG.demo-disabled",
+    "OPENAI_API_KEY": "demo-disabled",
+    "SERPAPI_KEY": "demo-disabled",
+    "AGENCY_REF": "demo",
+    "CLIENT_ID": "demo",
+    "CLIENT_SECRET": "demo",
     "QDRANT_URL": "http://127.0.0.1:6360",
     "QDRANT_COLLECTION_NAME": "investor_demo_documents",
     "QDRANT_USER_DOCUMENTS_COLLECTION": "investor_demo_user_documents"
@@ -55,6 +61,12 @@ The permanent root is resolved from the current home directory as
 `~/Developer/HomeTruth/demo-main`; temporary lookalike folders are rejected.
 Database host/name/port and Qdrant URL/collections are checked against the
 established investor targets shown above.
+
+Private files and their containing paths must not be symlinks, including links
+to disposable temporary files. The partner fixture must identify
+`ht331-synthetic-evidence-v1`. API integration settings shown as inert placeholders
+are required by the normal server configuration; replace the AI/search placeholders
+privately when live homepage answers are needed.
 
 Persist the existing JWT secret in jwt (minimum 32 characters); do not regenerate
 it on restarts. admin.env contains LOCAL_ADMIN_EMAIL and LOCAL_ADMIN_PASSWORD.
