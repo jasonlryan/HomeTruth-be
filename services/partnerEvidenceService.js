@@ -1,5 +1,6 @@
 const { Op } = require("sequelize");
 const {
+  PropertyTask,
   PartnerCampaign,
   PartnerCohort,
   CohortMember,
@@ -9,6 +10,7 @@ const {
 } = require("../models");
 const Access = require("./partnerAccessService");
 const Contract = require("./partnerEvidenceContract");
+const Water = require("./waterPilotContract");
 const REQUIRED_SCOPES = [
   "hometruth_processing",
   "aggregate_analytics",
@@ -120,7 +122,13 @@ class PartnerEvidenceService {
         user_id: { [Op.ne]: null },
         joined_at: { [Op.lt]: filters.end },
       },
-      attributes: ["id", "user_id", "partner_cohort_id"],
+      attributes: [
+        "id",
+        "user_id",
+        "partner_cohort_id",
+        "property_id",
+        "joined_at",
+      ],
       limit: LIMIT + 1,
       raw: true,
     };
@@ -194,6 +202,7 @@ class PartnerEvidenceService {
           consent_scope: "aggregate_analytics",
           event_name: [
             ...new Set(Contract.METRICS.flatMap((metric) => metric.events)),
+            Water.EVENT,
           ],
           occurred_at: { [Op.gte]: filters.start, [Op.lt]: filters.end },
         },
@@ -204,6 +213,11 @@ class PartnerEvidenceService {
           "partner_campaign_id",
           "event_name",
           "activity_date",
+          "property_id",
+          "source_model",
+          "source_id",
+          "metadata",
+          "occurred_at",
         ],
         limit: LIMIT + 1,
         raw: true,
@@ -224,6 +238,34 @@ class PartnerEvidenceService {
             String(event.activity_date) <
               filters.end.toISOString().slice(0, 10))),
     );
+    const waterCampaignIds = campaigns
+      .filter((c) => c.campaign_key === Water.CAMPAIGN_KEY)
+      .map((c) => c.id);
+    const waterEvents = safeEvents.filter(
+      (e) =>
+        e.event_name === Water.EVENT &&
+        waterCampaignIds.includes(e.partner_campaign_id) &&
+        byMember.get(e.cohort_member_id)?.property_id === e.property_id &&
+        new Date(e.occurred_at) >=
+          new Date(byMember.get(e.cohort_member_id).joined_at),
+    );
+    const taskQuery = {
+      where: {
+        id: [...new Set(waterEvents.map((e) => e.source_id).filter(Boolean))],
+      },
+      attributes: [
+        "id",
+        "property_id",
+        "assigned_user_id",
+        "generation_key",
+        "metadata",
+      ],
+      raw: true,
+      limit: LIMIT + 1,
+    };
+    const waterTasks = waterEvents.length
+      ? bounded(await PropertyTask.findAll(taskQuery))
+      : [];
     const partitions = campaigns
       .filter(
         (campaign) => !filters.campaignId || campaign.id === filters.campaignId,
@@ -245,6 +287,24 @@ class PartnerEvidenceService {
             (event) => event.partner_campaign_id === campaign.id,
           ),
         ),
+        ...(campaign.campaign_key === Water.CAMPAIGN_KEY
+          ? {
+              waterPilot: Water.aggregate(
+                eligible
+                  .filter(
+                    (member) =>
+                      cohortCampaign.get(member.partner_cohort_id) ===
+                      campaign.id,
+                  )
+                  .map((member) => member.id),
+                waterEvents.filter(
+                  (event) => event.partner_campaign_id === campaign.id,
+                ),
+                waterTasks,
+                filters.month,
+              ),
+            }
+          : {}),
       }));
     // Recheck revocation/lifecycle/config before returning any calculated data.
     const finalAccess = await Access.authorize(userId, programmeId, capability);
@@ -269,6 +329,14 @@ class PartnerEvidenceService {
         "Reporting scope, consent or membership changed during this report. Please retry.",
         409,
       );
+    if (waterEvents.length) {
+      const latestTasks = bounded(await PropertyTask.findAll(taskQuery));
+      if (fingerprint(waterTasks) !== fingerprint(latestTasks))
+        throw new Access.Error(
+          "Pilot source records changed during this report. Please retry.",
+          409,
+        );
+    }
     if (!enabled(programmeId))
       throw new Access.Error("Programme reporting is unavailable", 403);
     await audit(
