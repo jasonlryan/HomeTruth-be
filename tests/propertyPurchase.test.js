@@ -219,6 +219,7 @@ test("Ask recognises accepted ordinary questions, resolves purchase IDs and avoi
     "How much should I buy a garage for?",
     "How do I repair my garage roof?",
     "Where is a garage sale?",
+    "What is a garage purchase?",
   ])
     assert.equal(ask.isPurchaseRequest(q), false, q);
   const record = (id) => ({

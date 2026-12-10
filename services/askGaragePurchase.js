@@ -4,6 +4,8 @@ function isPurchaseRequest(message) {
   if (/^(?:show )?purchase [1-9]\d*[.!?]?$/i.test(message.trim())) return true;
   return (
     /\bgarage\b/i.test(message) &&
+    (/\b(?:my|our|this|the) garage\b/i.test(message) ||
+      /\b(?:I|we)\b/i.test(message)) &&
     /\b(?:bought|purchased?|paperwork|title|recorded|on record)\b/i.test(
       message,
     ) &&
