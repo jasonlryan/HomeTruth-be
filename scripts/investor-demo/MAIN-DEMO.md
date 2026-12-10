@@ -41,6 +41,7 @@ uses placeholders, not operational credentials:
     "SSL": "false",
     "SENDGRID_API_KEY": "SG.demo-disabled",
     "OPENAI_API_KEY": "demo-disabled",
+    "APPLIANCE_AGENT_ENABLED": "false",
     "SERPAPI_KEY": "demo-disabled",
     "AGENCY_REF": "demo",
     "CLIENT_ID": "demo",
@@ -122,3 +123,15 @@ node --test scripts/investor-demo/main-demo.test.cjs
 
 Tests use temporary synthetic repositories/config only and an ephemeral loopback
 port. They do not open ports 3000, 8360 or any demo database.
+
+For the operator-approved paid manual lookup demo, set
+`apiEnv.APPLIANCE_AGENT_ENABLED` to the string `"true"` and privately supply the
+approved `OPENAI_API_KEY`. Explicit `"true"` and `"false"` are preserved; omitted
+means false. Preflight validates the actual agentExecutionPolicy without provider
+calls, including GBP admission and budget/turn/deadline limits. The paid runtime
+uses `OPENAI_API_KEY`, optional `OPENAI_LLM_MODEL` and
+`APPLIANCE_AGENT_SEARCH_MODEL`; it uses hosted OpenAI search, so SERPAPI_KEY is not
+required for that path. Embeddings use optional OPENAI_EMBEDDINGS_API_KEY and
+otherwise the same OpenAI key. Preserve any existing policy/model overrides in
+apiEnv. This launcher neither tests credential validity remotely nor invokes a
+lookup. Normal scoped confirmation and admission checks remain in the API.

@@ -122,3 +122,26 @@ test('rejects private runtime credentials symlinked to temporary external target
     f.write(name, original);
   }
 });
+
+test('preserves explicit appliance admission choice with safe default and validates API policy offline', t => {
+  const f = fixture(t);
+  let settings = readConfig(f.configPath, f.demoRoot);
+  assert.equal(environment(settings, 'backend').APPLIANCE_AGENT_ENABLED, 'false');
+  for (const enabled of ['true', 'false']) {
+    f.config.apiEnv.APPLIANCE_AGENT_ENABLED = enabled;
+    f.write('config.json', JSON.stringify(f.config));
+    settings = readConfig(f.configPath, f.demoRoot);
+    assert.equal(environment(settings, 'backend').APPLIANCE_AGENT_ENABLED, enabled);
+  }
+  f.config.apiEnv.APPLIANCE_AGENT_ENABLED = 'yes';
+  f.write('config.json', JSON.stringify(f.config));
+  assert.throws(() => readConfig(f.configPath, f.demoRoot), /Invalid APPLIANCE_AGENT_ENABLED/);
+  f.config.apiEnv.APPLIANCE_AGENT_ENABLED = 'true';
+  f.config.apiEnv.APPLIANCE_AGENT_MAX_CONCURRENT = '2';
+  f.write('config.json', JSON.stringify(f.config));
+  assert.throws(() => readConfig(f.configPath, f.demoRoot), /MAX_CONCURRENT/);
+  delete f.config.apiEnv.APPLIANCE_AGENT_MAX_CONCURRENT;
+  f.config.apiEnv.OPENAI_API_KEY = 'demo-disabled';
+  f.write('config.json', JSON.stringify(f.config));
+  assert.throws(() => readConfig(f.configPath, f.demoRoot), /configured OPENAI_API_KEY/);
+});

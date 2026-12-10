@@ -52,6 +52,9 @@ function readConfig(configPath, permanentRoot = path.join(require('node:os').hom
   for (const key of ['DB_PASSWORD', 'SENDGRID_API_KEY', 'OPENAI_API_KEY', 'APP_NAME', 'AGENCY_REF', 'CLIENT_ID', 'CLIENT_SECRET']) {
     if (typeof config.apiEnv[key] !== 'string' || !config.apiEnv[key].trim()) fail('Missing required API configuration: ' + key);
   }
+  const policy = require('../../services/agentExecutionPolicy').readPolicy(config.apiEnv);
+  if (config.apiEnv.APPLIANCE_AGENT_ENABLED === 'true' && !policy.enabled) fail('Paid demo lookups require an active GBP appliance policy');
+  if (policy.enabled && config.apiEnv.OPENAI_API_KEY === 'demo-disabled') fail('Enabled appliance lookups require a configured OPENAI_API_KEY');
   for (const key of ['mayaPassword']) if (!config[key]) fail('Missing ' + key);
   const jwtFile = file('jwtFile');
   const jwt = fs.readFileSync(jwtFile, 'utf8').trim();
@@ -76,7 +79,7 @@ function environment(settings, service) {
     AUTO_SYNC_DB: 'false', NODE_ENV: 'development', APP_ENV: 'local', PORT: '8360', LISTEN_HOST: '127.0.0.1',
     JWT_SECRET: jwt, FRONTEND_URL: 'http://127.0.0.1:3000', SERVER_BASE_URL: 'http://127.0.0.1:8360',
     PARTNER_EVIDENCE_APPROVED_PROGRAMME_IDS: String(c.approvedProgrammeIds),
-    HT_APPLIANCE_ITEMS_ENABLED: 'true', HT356_ASK_MANUAL_HANDOFF: 'true', APPLIANCE_AGENT_ENABLED: 'false',
+    HT_APPLIANCE_ITEMS_ENABLED: 'true', HT356_ASK_MANUAL_HANDOFF: 'true', APPLIANCE_AGENT_ENABLED: c.apiEnv.APPLIANCE_AGENT_ENABLED ?? 'false',
     HT_CONTROL_CENTRE_FOLLOWUPS_ENABLED: 'true', HT_QUOTE_SIMULATOR_ENABLED: 'true',
     DEMO_STORAGE: path.join(demoRoot, 'backend', '.investor-demo', 'storage') };
   Object.assign(env, { NODE_ENV: 'development', HOST: '127.0.0.1', PORT: '3000', BROWSER: 'none',
