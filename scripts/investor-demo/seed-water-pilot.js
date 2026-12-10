@@ -338,6 +338,20 @@ async function seed() {
         assert.equal(event.property_id, home.id);
         assert.equal(event.partner_campaign_id, campaign.id);
         assert.equal(event.source_id, task.id);
+        assert.equal(event.partner_cohort_id, cohort.id);
+        assert.equal(Number(event.partner_context_allowed), 1);
+        assert.equal(event.consent_scope, "aggregate_analytics");
+        if (eventName === W.EVENT) {
+          const recorded =
+            typeof event.metadata === "string"
+              ? JSON.parse(event.metadata)
+              : event.metadata;
+          assert.deepEqual(
+            recorded,
+            observation,
+            "Refuse drift in observation evidence",
+          );
+        }
       }
       identities.push({
         memberId: member.id,

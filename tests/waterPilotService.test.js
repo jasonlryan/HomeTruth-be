@@ -185,3 +185,11 @@ test("approval, role, revocation, consent/source races, dates and campaign scope
     service().api.report(50, 1, { month: "2026-10", campaignId: "99" }),
   );
 });
+
+test("privacy auditors may inspect water definitions but not observations", async () => {
+  const { api } = service({ definitionsOnly: true });
+  const definitions = await api.definitions(50, 1);
+  assert.equal(definitions.waterPilot.version, Water.VERSION);
+  assert(!JSON.stringify(definitions).includes('households":20'));
+  await assert.rejects(() => api.report(50, 1, { month: "2026-10" }));
+});

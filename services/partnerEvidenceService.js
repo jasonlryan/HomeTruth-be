@@ -59,7 +59,21 @@ class PartnerEvidenceService {
       "programme:view",
     );
     await audit(access, userId, "report_viewed", "report:definitions:view");
-    return Contract.definitions();
+    const campaigns = await PartnerCampaign.findAll({
+      where: {
+        partner_programme_id: access.partner_programme_id,
+        campaign_key: Water.CAMPAIGN_KEY,
+      },
+      attributes: ["campaign_key"],
+      raw: true,
+      limit: 1,
+    });
+    return {
+      ...Contract.definitions(),
+      ...(campaigns.some((c) => c.campaign_key === Water.CAMPAIGN_KEY)
+        ? { waterPilot: Water.definitions() }
+        : {}),
+    };
   }
   static async report(userId, programmeId, input = {}, exporting = false) {
     const capability = exporting ? "report:export" : "report:view";
@@ -239,7 +253,11 @@ class PartnerEvidenceService {
               filters.end.toISOString().slice(0, 10))),
     );
     const waterCampaignIds = campaigns
-      .filter((c) => c.campaign_key === Water.CAMPAIGN_KEY)
+      .filter(
+        (c) =>
+          c.campaign_key === Water.CAMPAIGN_KEY &&
+          (!filters.campaignId || c.id === filters.campaignId),
+      )
       .map((c) => c.id);
     const waterEvents = safeEvents.filter(
       (e) =>
@@ -307,9 +325,6 @@ class PartnerEvidenceService {
           : {}),
       }));
     // Recheck revocation/lifecycle/config before returning any calculated data.
-    const finalAccess = await Access.authorize(userId, programmeId, capability);
-    if (finalAccess.Partner.reporting_mode !== "aggregate_only")
-      throw new Access.Error("Aggregate reporting is unavailable", 403);
     const [latestMembers, latestConsents, latestCampaigns, latestCohorts] =
       await Promise.all([
         CohortMember.findAll(memberQuery),
@@ -337,6 +352,9 @@ class PartnerEvidenceService {
           409,
         );
     }
+    const finalAccess = await Access.authorize(userId, programmeId, capability);
+    if (finalAccess.Partner.reporting_mode !== "aggregate_only")
+      throw new Access.Error("Aggregate reporting is unavailable", 403);
     if (!enabled(programmeId))
       throw new Access.Error("Programme reporting is unavailable", 403);
     await audit(
@@ -352,7 +370,10 @@ class PartnerEvidenceService {
       generatedAt: new Date().toISOString(),
       month: filters.month,
       programme: { id: programme.id, name: programme.name },
-      definitions: Contract.definitions(),
+      definitions: {
+        ...Contract.definitions(),
+        ...(waterCampaignIds.length ? { waterPilot: Water.definitions() } : {}),
+      },
       partitions,
     };
   }

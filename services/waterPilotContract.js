@@ -299,4 +299,21 @@ function aggregate(memberIds, observations, tasks, month) {
     ],
   };
 }
-module.exports = { VERSION, CAMPAIGN_KEY, EVENT, aggregate, cell };
+function definitions() {
+  return {
+    version: VERSION,
+    syntheticOnly: true,
+    unit: "distinct current-consented households with one valid source assessment",
+    outcome:
+      "Locate the stop tap, choose a safe next step and have no unresolved help issue; no physical tap operation or leak prevention is established.",
+    evidence:
+      "Simulated checklist evidence and reconstructed homeowner report are distinct. Neither is independently verified real-world action.",
+    privacy:
+      "Minimum 10 per arm. Any positive cell or complement below 5 withholds the whole water block, including derived costs and comparisons.",
+    comparison:
+      "Equal-sized arms only; Newcombe 95% interval from Wilson score limits. Synthetic non-random allocation is not causal evidence.",
+    economics:
+      "Simulated delivery/support GBP cost; incremental cost per additional ready household. GBP150 ceiling is illustrative and unapproved.",
+  };
+}
+module.exports = { VERSION, CAMPAIGN_KEY, EVENT, aggregate, cell, definitions };

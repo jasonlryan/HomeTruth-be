@@ -113,3 +113,30 @@ test("neutral/adverse outcomes and expensive delivery never receive positive exp
   assert.equal(c.decision.nextCohortMaximum, null);
   assert(c.comparison.costPerAdditionalReadyHousehold.amount > 150);
 });
+
+test("adverse results and tiny complements never support expansion or disclosure", () => {
+  const adverse = fixture();
+  for (let i = 5; i < 15; i++)
+    mutate(adverse, i, {
+      evidence: "needs_help",
+      helpReason: "cannot_locate",
+      locatedStopTap: false,
+      safeNextStep: false,
+      unresolvedIssue: true,
+    });
+  const report = aggregate(adverse);
+  assert.equal(report.comparison.additionalReadyHouseholds, -5);
+  assert.equal(report.decision.key, "revise_test");
+  assert.equal(report.decision.nextCohortMaximum, null);
+  const nearAll = fixture();
+  for (let i = 15; i < 19; i++)
+    mutate(nearAll, i, {
+      evidence: "evidenced",
+      helpReason: "none",
+      locatedStopTap: true,
+      safeNextStep: true,
+      unresolvedIssue: false,
+    });
+  assert.equal(aggregate(nearAll).state, "suppressed");
+  assert.deepEqual(aggregate(nearAll).arms, []);
+});
