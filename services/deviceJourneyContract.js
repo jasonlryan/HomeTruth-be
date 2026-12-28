@@ -35,9 +35,11 @@ function valid(journey) {
     const timestamp = new Date(event.occurredAt).getTime();
     if (
       event.type !== expected[index] ||
+      typeof event.occurredAt !== "string" ||
       !Number.isFinite(timestamp) ||
       timestamp <= previous ||
       typeof event.id !== "string" ||
+      !event.id.trim() ||
       ids.has(event.id) ||
       !Number.isSafeInteger(event.evidenceId) ||
       event.evidenceId <= 0 ||
@@ -77,36 +79,40 @@ function ownerView(journey, evidence) {
           : "resolved",
     boundary:
       "Synthetic installation, alert and plumber records. No hardware or vendor connection. A suspected continuous-flow alert does not pinpoint a leak or automatically close a valve.",
-    events: journey.events.map((event) => {
-      const source = byId.get(event.evidenceId),
-        readable =
-          source?.matchStatus === "user_confirmed" &&
-          source.hasText &&
-          source.status === "ready";
-      return readable
-        ? {
-            id: event.id,
-            type: event.type,
-            occurredAt: event.occurredAt,
-            title: event.title,
-            summary: event.summary,
-            source: {
-              state: "available",
-              documentId: source.documentId,
-              evidenceId: source.id,
-              label: source.name,
-            },
-          }
-        : {
-            id: event.id,
-            type: event.type,
-            occurredAt: null,
-            title: "Source unavailable",
-            summary:
-              "This event is withheld until its source can be read under your current access.",
-            source: { state: "unavailable" },
-          };
-    }),
+    // A complete sequence can reveal the outcome even if its status is masked.
+    // Withhold the sequence as a unit when any source is inaccessible.
+    events: !allSources
+      ? []
+      : journey.events.map((event) => {
+          const source = byId.get(event.evidenceId),
+            readable =
+              source?.matchStatus === "user_confirmed" &&
+              source.hasText &&
+              source.status === "ready";
+          return readable
+            ? {
+                id: event.id,
+                type: event.type,
+                occurredAt: event.occurredAt,
+                title: event.title,
+                summary: event.summary,
+                source: {
+                  state: "available",
+                  documentId: source.documentId,
+                  evidenceId: source.id,
+                  label: source.name,
+                },
+              }
+            : {
+                id: event.id,
+                type: event.type,
+                occurredAt: null,
+                title: "Source unavailable",
+                summary:
+                  "This event is withheld until its source can be read under your current access.",
+                source: { state: "unavailable" },
+              };
+        }),
   };
 }
 function withoutDeviceProof(record) {

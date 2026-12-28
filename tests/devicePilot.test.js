@@ -94,10 +94,9 @@ test("owner view exposes only readable confirmed sources and withholds derived r
   assert.equal(Journey.ownerView(journey, evidence).status, "resolved");
   const missing = Journey.ownerView(journey, evidence.slice(1));
   assert.equal(missing.status, "source_unavailable");
-  assert.deepEqual(missing.events[0].source, { state: "unavailable" });
-  assert.equal(missing.events[0].occurredAt, null);
-  assert(!JSON.stringify(missing.events[0]).includes("Private source"));
-  assert(!JSON.stringify(missing.events[0]).includes("documentId"));
+  assert.deepEqual(missing.events, []);
+  assert(!JSON.stringify(missing).includes("Private source"));
+  assert(!JSON.stringify(missing).includes("documentId"));
   for (const events of [[null], [{}, ...journey.events.slice(1)], "invalid"])
     assert.equal(Journey.ownerView({ ...journey, events }, evidence), null);
 });

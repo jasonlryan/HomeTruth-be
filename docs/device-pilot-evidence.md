@@ -4,7 +4,7 @@ The shared HomeItem model represents a physical device. Its readonly `deviceJour
 
 ## Owner visibility
 
-The existing owner-scoped item detail route adds a top-level `deviceJourney`. Each event source is returned only from currently readable, confirmed item evidence. Missing evidence withholds its date, title, summary and source identifiers; any missing required source also withholds the derived resolution state. Malformed journeys fail closed. Raw journey and pilot observation metadata are excluded from list, detail, create, edit and visit/retry responses. Ordinary item edits preserve the readonly source record; clients cannot forge a lifecycle through the existing strict editable-record schema.
+The existing owner-scoped item detail route adds a top-level `deviceJourney`. Each event source is returned only from currently readable, confirmed item evidence. Any missing required evidence withholds the whole timeline and derived resolution state, preventing event count/order from reconstructing a hidden outcome. Dates, titles, summaries and source identifiers are not returned for an incomplete sequence. Malformed journeys fail closed. Raw journey and pilot observation metadata are excluded from list, detail, create, edit and visit/retry responses. Ordinary item edits preserve the readonly source record; clients cannot forge a lifecycle through the existing strict editable-record schema.
 
 The separate December illustration belongs to the existing synthetic homeowner at home 1002, item 43. Installation is dated 15 December, suspected alert 17 December, investigation 18 December, repair 19 December and closure 20 December. All five owner PDFs are explicitly synthetic. This illustration contributes no observation to the November cohort.
 
