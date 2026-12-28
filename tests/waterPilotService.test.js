@@ -4,6 +4,7 @@ const fs = require("node:fs"),
   path = require("node:path"),
   vm = require("node:vm");
 const { fixture } = require("./fixtures/waterPilot");
+const Device = require("../services/devicePilotContract");
 const Water = require("../services/waterPilotContract"),
   Contract = require("../services/partnerEvidenceContract");
 function service(options = {}) {
@@ -116,7 +117,9 @@ function service(options = {}) {
             ? Contract
             : id === "./waterPilotContract"
               ? Water
-              : require(id),
+              : id === "./devicePilotContract"
+                ? Device
+                : require(id),
   };
   vm.runInNewContext(
     fs.readFileSync(

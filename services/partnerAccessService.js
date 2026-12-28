@@ -146,6 +146,7 @@ const accessInclude = [
       "id",
       "partner_id",
       "programme_key",
+      "entitlement",
       "name",
       "status",
       "start_date",
@@ -154,6 +155,24 @@ const accessInclude = [
   },
 ];
 
+const reportingDefaults = (programme) => {
+  const configured = value(programme, "entitlement")?.reportingDefaults;
+  if (
+    !configured ||
+    typeof configured.month !== "string" ||
+    !/^20\d{2}-(0[1-9]|1[0-2])$/.test(configured.month) ||
+    typeof configured.campaignKey !== "string" ||
+    !/^[a-z0-9][a-z0-9-]{0,119}$/.test(configured.campaignKey)
+  )
+    return undefined;
+  const start = new Date(configured.month + "-01T00:00:00Z");
+  if (
+    new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)) >
+    new Date()
+  )
+    return undefined;
+  return { month: configured.month, campaignKey: configured.campaignKey };
+};
 const toPartnerProgrammeResponse = (access) => {
   const programme = access.PartnerProgramme;
   const partner = access.Partner;
@@ -168,6 +187,7 @@ const toPartnerProgrammeResponse = (access) => {
       status: value(programme, "status"),
       startDate: value(programme, "start_date"),
       endDate: value(programme, "end_date"),
+      ...(reportingDefaults(programme) ? { reportingDefaults: reportingDefaults(programme) } : {}),
     },
     partner: {
       id: value(partner, "id"),

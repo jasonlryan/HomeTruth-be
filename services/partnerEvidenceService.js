@@ -11,6 +11,7 @@ const {
 const Access = require("./partnerAccessService");
 const Contract = require("./partnerEvidenceContract");
 const Water = require("./waterPilotContract");
+const Device = require("./devicePilotContract");
 const REQUIRED_SCOPES = [
   "hometruth_processing",
   "aggregate_analytics",
@@ -62,16 +63,19 @@ class PartnerEvidenceService {
     const campaigns = await PartnerCampaign.findAll({
       where: {
         partner_programme_id: access.partner_programme_id,
-        campaign_key: Water.CAMPAIGN_KEY,
+        campaign_key: [Water.CAMPAIGN_KEY, Device.CAMPAIGN_KEY],
       },
       attributes: ["campaign_key"],
       raw: true,
-      limit: 1,
+      limit: 2,
     });
     return {
       ...Contract.definitions(),
       ...(campaigns.some((c) => c.campaign_key === Water.CAMPAIGN_KEY)
         ? { waterPilot: Water.definitions() }
+        : {}),
+      ...(campaigns.some((c) => c.campaign_key === Device.CAMPAIGN_KEY)
+        ? { devicePilot: Device.definitions() }
         : {}),
     };
   }
@@ -217,6 +221,7 @@ class PartnerEvidenceService {
           event_name: [
             ...new Set(Contract.METRICS.flatMap((metric) => metric.events)),
             Water.EVENT,
+            Device.EVENT,
           ],
           occurred_at: { [Op.gte]: filters.start, [Op.lt]: filters.end },
         },
@@ -284,6 +289,65 @@ class PartnerEvidenceService {
     const waterTasks = waterEvents.length
       ? bounded(await PropertyTask.findAll(taskQuery))
       : [];
+    const deviceCampaignIds = campaigns
+      .filter(
+        (c) =>
+          c.campaign_key === Device.CAMPAIGN_KEY &&
+          (!filters.campaignId || c.id === filters.campaignId),
+      )
+      .map((c) => c.id);
+    const deviceEvents = safeEvents.filter(
+      (e) =>
+        e.event_name === Device.EVENT &&
+        deviceCampaignIds.includes(e.partner_campaign_id) &&
+        byMember.get(e.cohort_member_id)?.property_id === e.property_id &&
+        new Date(e.occurred_at) >=
+          new Date(byMember.get(e.cohort_member_id).joined_at),
+    );
+    let deviceItems = [],
+      deviceLinks = [],
+      deviceDocuments = [],
+      deviceItemQuery,
+      deviceLinkQuery,
+      deviceDocumentQuery;
+    if (deviceEvents.length) {
+      const Item = require("../models/homeItem"),
+        Evidence = require("../models/homeItemEvidence"),
+        Document = require("../models/userDocument");
+      deviceItemQuery = {
+        where: {
+          id: [...new Set(deviceEvents.map((e) => e.source_id))],
+          archived: false,
+        },
+        attributes: [
+          "id",
+          "property_id",
+          "created_by_user_id",
+          "archived",
+          "record",
+        ],
+        raw: true,
+        limit: LIMIT + 1,
+      };
+      deviceItems = bounded(await Item.findAll(deviceItemQuery));
+      deviceLinkQuery = {
+        where: { item_id: deviceItems.map((i) => i.id) },
+        attributes: ["id", "item_id", "user_document_id", "match_status"],
+        raw: true,
+        limit: LIMIT + 1,
+      };
+      deviceLinks = bounded(await Evidence.findAll(deviceLinkQuery));
+      deviceDocumentQuery = {
+        where: {
+          id: [...new Set(deviceLinks.map((l) => l.user_document_id))],
+          is_active: true,
+        },
+        attributes: ["id", "user_id", "is_active", "status", "ai_analysis"],
+        raw: true,
+        limit: LIMIT + 1,
+      };
+      deviceDocuments = bounded(await Document.findAll(deviceDocumentQuery));
+    }
     const partitions = campaigns
       .filter(
         (campaign) => !filters.campaignId || campaign.id === filters.campaignId,
@@ -323,6 +387,25 @@ class PartnerEvidenceService {
               ),
             }
           : {}),
+        ...(campaign.campaign_key === Device.CAMPAIGN_KEY
+          ? {
+              devicePilot: Device.aggregate(
+                eligible
+                  .filter(
+                    (m) =>
+                      cohortCampaign.get(m.partner_cohort_id) === campaign.id,
+                  )
+                  .map((m) => m.id),
+                deviceEvents.filter(
+                  (e) => e.partner_campaign_id === campaign.id,
+                ),
+                deviceItems,
+                deviceLinks,
+                deviceDocuments,
+                filters.month,
+              ),
+            }
+          : {}),
       }));
     // Recheck revocation/lifecycle/config before returning any calculated data.
     const [latestMembers, latestConsents, latestCampaigns, latestCohorts] =
@@ -352,6 +435,22 @@ class PartnerEvidenceService {
           409,
         );
     }
+    if (deviceEvents.length) {
+      const [itemsNow, linksNow, documentsNow] = await Promise.all([
+        require("../models/homeItem").findAll(deviceItemQuery),
+        require("../models/homeItemEvidence").findAll(deviceLinkQuery),
+        require("../models/userDocument").findAll(deviceDocumentQuery),
+      ]);
+      if (
+        fingerprint(deviceItems) !== fingerprint(bounded(itemsNow)) ||
+        fingerprint(deviceLinks) !== fingerprint(bounded(linksNow)) ||
+        fingerprint(deviceDocuments) !== fingerprint(bounded(documentsNow))
+      )
+        throw new Access.Error(
+          "Device sources changed during this report. Please retry.",
+          409,
+        );
+    }
     const finalAccess = await Access.authorize(userId, programmeId, capability);
     if (finalAccess.Partner.reporting_mode !== "aggregate_only")
       throw new Access.Error("Aggregate reporting is unavailable", 403);
@@ -373,6 +472,9 @@ class PartnerEvidenceService {
       definitions: {
         ...Contract.definitions(),
         ...(waterCampaignIds.length ? { waterPilot: Water.definitions() } : {}),
+        ...(deviceCampaignIds.length
+          ? { devicePilot: Device.definitions() }
+          : {}),
       },
       partitions,
     };

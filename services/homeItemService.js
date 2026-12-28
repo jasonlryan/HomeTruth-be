@@ -67,7 +67,7 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
   }
 
   const response = row => {
-    const { manufacturerManualLink, ...record } = row.record;
+    const { manufacturerManualLink, deviceJourney, devicePilotObservation, ...record } = row.record;
     return { id: row.id, propertyId: row.property_id, record, manufacturerManualLink: registeredLink(row.record),
       version: row.version, archived: row.archived, updatedAt: row.updatedAt };
   };
@@ -126,7 +126,7 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
         });
         if (!await readable(user, home, reminder)) reminder = null;
       }
-      return { ...response(item), evidence, vaultManual: await vaultMatch(user, home, item, evidence), serviceReminder: reminder ? { id: reminder.id, canRequestQuote: reminder.assigned_user_id === id(user), status: reminder.status, dueDate: reminder.due_date, basis: reminder.metadata } : null };
+      return { ...response(item), ...(item.record.deviceJourney ? { deviceJourney: require("./deviceJourneyContract").ownerView(item.record.deviceJourney, evidence) } : {}), evidence, vaultManual: await vaultMatch(user, home, item, evidence), serviceReminder: reminder ? { id: reminder.id, canRequestQuote: reminder.assigned_user_id === id(user), status: reminder.status, dueDate: reminder.due_date, basis: reminder.metadata } : null };
     },
     async create(user, home, payload) {
       await permission(user, home, true);
@@ -144,6 +144,7 @@ module.exports = function createHomeItemService({ Item, Evidence, Person, Docume
         if (!require('node:util').isDeepStrictEqual(payload.record.history || [], current.record.history || [])) throw new ItemError('Use the visit action to append history; existing evidence must be preserved.');
         const link = registeredLink({ ...payload.record, manufacturerManualLink: registeredLink(current.record) });
         changes.record = link ? { ...payload.record, manufacturerManualLink: link } : payload.record;
+        for (const key of ["deviceJourney", "devicePilotObservation"]) if (current.record[key]) changes.record = { ...changes.record, [key]: current.record[key] };
       }
       if (payload.archived !== undefined) changes.archived = payload.archived;
       if (payload.archived === true) {
