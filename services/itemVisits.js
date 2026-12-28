@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { withoutDeviceProof } = require('./deviceJourneyContract');
 const { isDeepStrictEqual } = require('node:util');
 const { record, historyEvent, validate, ItemError, id } = require('./itemContract');
 const eventSchema = historyEvent.fork(['eventId', 'visitId', 'status', 'sourceKind', 'source'], field => field.required()).keys({ source: Joi.string().trim().min(1).max(2000).required() });
@@ -25,7 +26,7 @@ module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEv
           const comparable = { ...original };
           if (comparable.providerContact) { const { confirmedBy, confirmedAt, ...contact } = comparable.providerContact; comparable.providerContact = contact; }
           if (!isDeepStrictEqual(comparable, event)) throw new ItemError('This retry key already recorded another visit.', 409);
-          return { id: item.id, version: item.version, record: item.record };
+          return { id: item.id, version: item.version, record: withoutDeviceProof(item.record) };
         }
         if (item.version !== payload.version) throw new ItemError('The item changed. Reload before recording the visit.', 409);
         const previous = currentVisits(history).find(row => row.visitId === event.visitId);
@@ -52,7 +53,7 @@ module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEv
         const nextHistory = [...history, { ...auditedEvent, recordedAt: new Date().toISOString(), recordedBy: id(user) }];
         if (nextHistory.length > 200) throw new ItemError('This item has reached its history limit.');
         const nextRecord = { ...item.record, history: nextHistory };
-        const { manufacturerManualLink, ...editableRecord } = nextRecord;
+        const { manufacturerManualLink, deviceJourney, devicePilotObservation, ...editableRecord } = nextRecord;
         validate(record, editableRecord);
         await item.update({ record: nextRecord, version: item.version + 1 }, { transaction });
         // Exactly one reminder per physical item; later completed visits replace its basis.
@@ -77,7 +78,7 @@ module.exports = function createItemVisits({ items, Item, Evidence, Task, TaskEv
             await TaskEvent.create({ property_task_id: task.id, property_id: id(home), user_id: id(user), from_status: null, to_status: 'open', reason: 'next service explicitly recorded', metadata: { ...values.metadata, dueDate: event.nextDate } }, { transaction });
           }
         }
-        return { id: item.id, version: item.version, record: nextRecord };
+        return { id: item.id, version: item.version, record: withoutDeviceProof(nextRecord) };
       });
     }
   };
