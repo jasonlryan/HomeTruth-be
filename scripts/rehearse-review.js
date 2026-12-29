@@ -11,7 +11,7 @@ module.exports = async ({
   user,
   survey,
 }) => {
-  const upload = async () => {
+  const upload = async (filename = "survey.pdf") => {
     const data = new FormData();
     data.append("propertyId", home.id);
     data.append(
@@ -19,7 +19,7 @@ module.exports = async ({
       new Blob(
         [
           fs.readFileSync(
-            path.join(__dirname, "investor-demo/fixtures/survey.pdf"),
+            path.join(__dirname, "investor-demo/fixtures", filename),
           ),
         ],
         { type: "application/pdf" },
@@ -109,6 +109,8 @@ module.exports = async ({
     evidence.property_document_id,
   );
   const page = await survey.getPage(user.id, evidence.user_document_id, 1);
+  const invoice = await upload("repair-invoice.pdf");
+  assert.equal(invoice.recommendation_review.count, 0);
   const decisionSource = async (actor) => ({
     ownerId: actor,
     scope: "Personal",

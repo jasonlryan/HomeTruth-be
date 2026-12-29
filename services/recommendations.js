@@ -104,6 +104,11 @@ async function suggest(ctx, key, basis, verb, title, due = null) {
   return true;
 }
 async function scan(user, home, documentId) {
+  await require("./propertyDocumentService").assertCanLinkToProperty(
+    user,
+    home,
+  );
+  if (!(await survey.findActiveLink(home, documentId))) fail();
   const pages = await survey.getPage(user, documentId, 1, { scanLimit: 50 });
   if (!pages.some((p) => p.text.trim()))
     fail("No readable text. Try a searchable PDF.", 422);
@@ -120,6 +125,25 @@ async function scan(user, home, documentId) {
       where: { id: documentId, user_id: user, is_active: true },
     });
     if (!doc) fail();
+    // A replacement must never inherit a review of different content.
+    for (const row of await rows(ctx)) {
+      const original = row.basis.passage;
+      if (
+        !original ||
+        original.documentId !== documentId ||
+        original.digest === pages[original.pageNumber - 1]?.digest
+      )
+        continue;
+      if (row.status === "approved") {
+        await write(
+          tx,
+          "UPDATE approved_actions SET status='blocked' WHERE recommendation_id=? AND status IN ('planned','in_progress')",
+          [row.id],
+        );
+      } else if (["pending", "deferred"].includes(row.status)) {
+        await update(ctx, row, { status: "superseded" }, "source_changed");
+      }
+    }
     let count = 0;
     for (const { title, verb, ...locator } of found) {
       const passage = { ...locator, documentId, propertyDocumentId: link.id };
@@ -129,6 +153,12 @@ async function scan(user, home, documentId) {
           [locator.digest, locator.start, locator.end],
           {
             kind: "passage",
+            subject: { home, documentId },
+            priority: "medium",
+            dateBasis: "none",
+            rationale:
+              "The document explicitly suggests this step. Check the cited passage and its limits.",
+            limits: "No diagnosis or completion inferred",
             passage,
             name: doc.name,
             authorText: title,
@@ -242,10 +272,26 @@ async function list(user, home) {
       out = [];
     for (const row of await rows(ctx)) {
       if (["superseded", "withdrawn", "expired"].includes(row.status)) continue;
-      if (row.status === "approved") continue;
+      if (row.status === "approved") {
+        if (row.progress === "blocked")
+          out.push({
+            id: row.id,
+            status: "blocked",
+            title: "Review the changed evidence before continuing.",
+          });
+        continue;
+      }
       const cite = await validate(ctx, row);
       if (!cite) continue;
       const b = row.basis;
+      if (
+        b.kind === "rule" &&
+        (await PropertyTask.findOne({
+          where: { generation_key: b.payload.generation_key },
+          transaction: tx,
+        }))
+      )
+        continue;
       out.push({
         id: row.id,
         revision: row.revision,
@@ -260,6 +306,7 @@ async function list(user, home) {
         source: b.name || b.payload?.sourceModel || "Home record",
         page: b.passage?.pageNumber,
         method: b.method,
+        rationale: b.rationale,
         reason: b.authorText || b.payload?.recommended_action,
         excerpt: typeof cite === "string" ? cite : null,
       });
@@ -271,7 +318,8 @@ async function decide(user, home, id, input) {
   return db.transaction(async (tx) => {
     const ctx = await context(user, home, tx);
     const [row] = await rows(ctx, id);
-    if (!row || !(await validate(ctx, row))) fail();
+    if (!row || row.progress === "blocked" || !(await validate(ctx, row)))
+      fail();
     if (
       input.decision === "approve" &&
       row.status === "approved" &&
