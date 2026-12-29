@@ -415,6 +415,16 @@ let child, db, log;
     visitId: order().visits.at(-1).id,
     state: "cancelled",
   });
+  await save(
+    "work",
+    {
+      state: "reported_complete",
+      amount: "840.00",
+      date: visit.date,
+      basis: "Additional works",
+    },
+    409,
+  );
   await save("work", {
     date: visit.date,
     state: "reported_complete",
@@ -477,6 +487,21 @@ let child, db, log;
   await save("payment", { ...payment, currency: "EUR" }, 422);
   await save("payment", payment);
   await save("payment", payment, 409);
+  await post(
+    command("source", {
+      documentId: proof.doc.id,
+      page: 1,
+      date: "2026-05-27",
+    }),
+  );
+  const duplicate = s.sources
+    .filter((x) => x.name === proof.doc.name)
+    .find((x) => x.id !== proof.evidence.id);
+  await save(
+    "payment",
+    { ...payment, reference: "Duplicate", sourceId: duplicate.id },
+    409,
+  );
   await save("check", { date: "2026-06-01" });
   await save("check", { date: "2026-06-01" });
   s = await read();

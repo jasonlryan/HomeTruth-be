@@ -87,6 +87,7 @@ async function reviewed(principalId, propertyId, task, opts) {
       choices.push({
         id: a.revisionId,
         concernId: c.id,
+        legacy: a.workflow.find((t) => t.taskId === task.id).quoteRequests,
         assertion: a.assertion,
         records: entries.filter((r) => r.kind !== "observation"),
       });
@@ -183,6 +184,7 @@ async function context(principalId, propertyId, taskId, transaction) {
       assertion,
       concernId,
     })),
+    legacy: (choice || choices[0])?.legacy || [],
     selected: choice?.id,
     records: choice?.records || [],
     version: Object.keys(snapshot.receipts).length,
@@ -407,19 +409,38 @@ async function apply(ctx, b) {
     if (!id) return null;
     const src = await ctx.evidence(id);
     snapshot.sources ??= {};
-    const signature = hash([
-      src.documentId,
-      src.propertyDocumentId,
-      src.digest,
-      src.start,
-      src.end,
-    ]);
+    const stamp = signature(src);
     check(
-      !snapshot.sources[id] || snapshot.sources[id] === signature,
+      !snapshot.sources[id] || snapshot.sources[id] === stamp,
       unavailable,
       409,
     );
-    snapshot.sources[id] = signature;
+    if (action === "payment") {
+      // A second selection of the same receipt must not pay another invoice.
+      const candidates = await EvidenceSource.findAll({
+        ...opts,
+        where: {
+          property_id: ctx.propertyId,
+          user_document_id: src.documentId,
+          page_number: src.page,
+        },
+        attributes: ["id"],
+      });
+      const uses = await ctx.rows("payment_records", {
+        evidence_source_id: candidates.map((x) => x.id),
+      });
+      check(
+        uses.every(
+          (p) =>
+            p.work_order_id === b.orderId &&
+            p.provider_reference.toLowerCase() ===
+              str(b.reference, 120).toLowerCase(),
+        ),
+        "This receipt page already supports a payment.",
+        409,
+      );
+    }
+    snapshot.sources[id] = stamp;
     return id;
   };
   const req = ctx.req,
@@ -525,6 +546,26 @@ async function apply(ctx, b) {
       page.text.trim() && page.text.length <= 2000,
       "Select a short supporting PDF page.",
     );
+    const existing = await EvidenceSource.findAll({
+      ...opts,
+      where: {
+        property_id: ctx.propertyId,
+        property_document_id: link.id,
+        user_document_id: b.documentId,
+        page_number: b.page,
+        source_access: "private_document",
+      },
+    });
+    if (
+      existing.some(
+        (e) =>
+          e.locator?.digest === page.digest &&
+          e.locator.start === 0 &&
+          e.locator.end === page.text.length &&
+          e.source_date === day(b.date, true),
+      )
+    )
+      return;
     return require("./propertyFactService").createEvidenceSource(
       principalId,
       ctx.propertyId,
@@ -603,7 +644,7 @@ async function apply(ctx, b) {
       request_revision: current.revision,
       version: s.quotes.length + 1,
       provider_snapshot: current.recipient_snapshot,
-      dispatch_id: sent ? delivery.id : null,
+      dispatch_id: synthetic ? delivery.id : null,
       external_reference: ref,
       origin: synthetic ? "synthetic" : "owner_recorded",
       evidence_source_id: await attach(b.sourceId),
@@ -686,6 +727,13 @@ async function apply(ctx, b) {
   const visit = b.visitId ? order.visits.find((v) => v.id === b.visitId) : null;
   check(!b.visitId || visit, "Check the visit.");
   if (action === "work") {
+    check(
+      !["scope", "amount", "currency", "exclusions", "provider"].some((k) =>
+        Object.hasOwn(b, k),
+      ),
+      "Record a new quotation and decision to vary the authorised work.",
+      409,
+    );
     const state = choose(b.state, [
       "in_progress",
       "partial",
@@ -746,6 +794,7 @@ async function apply(ctx, b) {
     );
   }
   check(action === "visit", "Choose a repair action.");
+  check(!b.itemVisitId || b.itemId, "Select the item for this service visit.");
   const state = choose(b.state, [
     "proposed",
     "confirmed",
