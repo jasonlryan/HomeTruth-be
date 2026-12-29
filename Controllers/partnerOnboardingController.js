@@ -1,21 +1,6 @@
 const PartnerOnboardingService = require("../services/partnerOnboardingService");
 
-const handleError = (res, error) => {
-  const statusCode = error.statusCode || 500;
-
-  if (statusCode >= 500) {
-    console.error("Partner onboarding error:", error);
-  }
-
-  return res.status(statusCode).json({
-    success: false,
-    message:
-      statusCode >= 500
-        ? "Partner onboarding request failed"
-        : error.message || "Partner onboarding request failed",
-    inviteStatus: statusCode >= 500 ? undefined : error.inviteStatus,
-  });
-};
+const handleError = require("../utils/controllerError")("Partner onboarding", ["inviteStatus"]);
 
 class PartnerOnboardingController {
   static async validateInvite(req, res) {

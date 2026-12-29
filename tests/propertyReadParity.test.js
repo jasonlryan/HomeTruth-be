@@ -48,7 +48,8 @@ function fixture() {
       if (dep === '../models/homeItemEvidence') return models.HomeItemEvidence;
       if (dep === 'sequelize') return {Op: {in: inKey}};
       if (dep === '../config/database') return {transaction: async fn => fn({LOCK: {UPDATE: 'UPDATE'}})};
-      if (dep === './pilotAnalyticsService' || dep === './surveyPassageService') return {};
+      if (dep === './pilotAnalyticsService') return {recordEventSilently: async () => null};
+      if (dep === './surveyPassageService') return {};
       if (dep.startsWith('./')) return load(dep.slice(2));
       return require(dep);
     }, module, module.exports);

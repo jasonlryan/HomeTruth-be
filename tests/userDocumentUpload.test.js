@@ -45,7 +45,7 @@ function fixture(options = {}) {
         if (options.linkFails) throw Error('link unavailable');
         const row = { id: 20, ...values }; transaction.links.push(row); return row;
       } }
-    }, './pilotAnalyticsService': { recordEvent: async () => {} }
+    }, './pilotAnalyticsService': { recordEventSilently: async () => null }
   });
   const multer = () => ({}); multer.diskStorage = () => ({});
   const { UserDocumentController } = load('Controllers/userDocumentController.js', {
@@ -226,7 +226,7 @@ test('candidate link recheck uses shared read permission and fetches only reques
         assert.equal(where.is_active, true); assert.equal(attributes.length, 1); assert.equal(attributes[0], 'user_document_id');
         return [{ user_document_id: 22 }];
       } }
-    }, './pilotAnalyticsService': {}
+    }, './pilotAnalyticsService': {recordEventSilently: async () => null}
   });
   assert.equal((await service.listAccessibleDocumentIds(7, 10, [22]))[0], 22);
   permission = null;

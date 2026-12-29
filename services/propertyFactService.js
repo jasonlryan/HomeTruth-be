@@ -326,15 +326,6 @@ const findLinkedPropertyDocument = async (propertyId, propertyDocumentId, option
     transaction: options.transaction,
   });
 
-const recordPilotEventSilently = async (payload, options = {}) => {
-  try {
-    return await PilotAnalyticsService.recordEvent(payload, options);
-  } catch (error) {
-    console.error("Pilot event capture failed:", error.message);
-    return null;
-  }
-};
-
 class PropertyFactService {
   static async listCurrentFactsForProperty(propertyId, options = {}) {
     const userId = options.userId;
@@ -532,7 +523,7 @@ class PropertyFactService {
         { transaction }
       );
 
-      await recordPilotEventSilently(
+      await PilotAnalyticsService.recordEventSilently(
         {
           eventName: "fact_created",
           userId,

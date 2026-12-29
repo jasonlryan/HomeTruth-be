@@ -17,7 +17,7 @@ test('document retrieval activates review before response and persistence',async
   if(name==='sequelize')return {Op:{}};
   if(name.endsWith('/config/env'))return {ai:{OpenAIKey:'test'}};
   if(name.endsWith('/unifiedRetrievalService'))return retrieval;
-  if(name.endsWith('/pilotAnalyticsService'))return {recordEvent:async()=>{}};
+  if(name.endsWith('/pilotAnalyticsService'))return {recordEventSilently: async () => null};
   if(name.endsWith('/webSearchService')||name.endsWith('/vectorStore'))return {};
   return require(path.resolve(__dirname,'../Controllers/AI',name));
  }};

@@ -185,15 +185,6 @@ const consentStateForMember = async (member, userId, consentContract) => {
   return { version: consentContract.version, completed, choices };
 };
 
-const recordPilotEventSilently = async (payload) => {
-  try {
-    return await PilotAnalyticsService.recordEvent(payload);
-  } catch (error) {
-    console.error("Pilot event capture failed:", error.message);
-    return null;
-  }
-};
-
 const validateCohortState = (partner, cohort, inviteMode = null) => {
   if (!partner || partner.status !== "active") {
     return {
@@ -583,7 +574,7 @@ class PartnerOnboardingService {
     });
 
     if (!hadProcessingConsent) {
-      await recordPilotEventSilently({
+      await PilotAnalyticsService.recordEventSilently({
         eventName: "signup_completed",
         userId,
         inviteCode: code,
@@ -597,7 +588,7 @@ class PartnerOnboardingService {
       });
     }
 
-    await recordPilotEventSilently({
+    await PilotAnalyticsService.recordEventSilently({
       eventName: "consent_recorded",
       userId,
       inviteCode: code,
@@ -670,7 +661,7 @@ class PartnerOnboardingService {
           : member.membership_status,
     });
 
-    await recordPilotEventSilently({
+    await PilotAnalyticsService.recordEventSilently({
       eventName: "property_setup_completed",
       userId,
       inviteCode: code,

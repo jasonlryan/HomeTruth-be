@@ -115,7 +115,7 @@ function writerFixture() {
       if(name==="sequelize")return {Op:{in:inKey}};
       if(name==="../config/database")return {transaction:async operation=>operation({LOCK:{UPDATE:"UPDATE"}})};
       if(name==="./propertyContextSourceAccess")return policy;
-      if(name==="./pilotAnalyticsService")return {recordEvent:async()=>{}};
+      if(name==="./pilotAnalyticsService")return {recordEventSilently: async () => null};
       return require(path.resolve(__dirname,"../services",name));
     },
   });

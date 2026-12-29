@@ -192,15 +192,6 @@ const toTaskResponse = (task) => ({
   updatedAt: task.updatedAt,
 });
 
-const recordPilotEventSilently = async (payload, options = {}) => {
-  try {
-    return await PilotAnalyticsService.recordEvent(payload, options);
-  } catch (error) {
-    console.error("Pilot event capture failed:", error.message);
-    return null;
-  }
-};
-
 const makeTask = (propertyId, keySuffix, proposal) => ({
   ...proposal,
   generationKey: `property:${propertyId}:${keySuffix}`,
@@ -800,7 +791,7 @@ class PropertyTaskService {
       };
 
       if (eventNameByStatus[nextStatus]) {
-        await recordPilotEventSilently(
+        await PilotAnalyticsService.recordEventSilently(
           {
             eventName: eventNameByStatus[nextStatus],
             userId,

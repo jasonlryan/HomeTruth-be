@@ -1,17 +1,6 @@
 const PropertyTaskService = require("../services/propertyTaskService");
 
-const handleError = (res, error) => {
-  const statusCode = error.statusCode || 500;
-
-  if (statusCode >= 500) {
-    console.error("Property task error:", error);
-  }
-
-  return res.status(statusCode).json({
-    success: false,
-    message: error.message || "Property task request failed",
-  });
-};
+const handleError = require("../utils/controllerError")("Property task");
 
 class PropertyTaskController {
   static async listPropertyTasks(req, res) {

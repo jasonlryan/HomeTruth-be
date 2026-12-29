@@ -1,17 +1,6 @@
 const PropertyFactService = require("../services/propertyFactService");
 
-const handleError = (res, error) => {
-  const statusCode = error.statusCode || 500;
-
-  if (statusCode >= 500) {
-    console.error("Property fact error:", error);
-  }
-
-  return res.status(statusCode).json({
-    success: false,
-    message: error.message || "Property fact request failed",
-  });
-};
+const handleError = require("../utils/controllerError")("Property fact");
 
 class PropertyFactController {
   static async listPropertyFacts(req, res) {

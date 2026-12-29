@@ -92,15 +92,6 @@ const toPropertyDocumentResponse = (link, document) => ({
   document: document ? toUserDocumentResponse(document) : null,
 });
 
-const recordPilotEventSilently = async (payload, options = {}) => {
-  try {
-    return await PilotAnalyticsService.recordEvent(payload, options);
-  } catch (error) {
-    console.error("Pilot event capture failed:", error.message);
-    return null;
-  }
-};
-
 const getActiveRelationship = async (userId, propertyId, options = {}) =>
   PropertyPerson.findOne({
     where: {
@@ -256,7 +247,7 @@ class PropertyDocumentService {
       { transaction: options.transaction }
     );
 
-    await recordPilotEventSilently(
+    await PilotAnalyticsService.recordEventSilently(
       {
         eventName: "document_linked",
         userId,
