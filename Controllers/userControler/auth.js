@@ -387,25 +387,6 @@ const resetPassword = async (req, res) => {
     });
   }
 };
-async function validateToken(token) {
-  try {
-    const res = await fetch("https://your-api.com/api/auth/validate", {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      return data.user; // return user if needed
-    }
-
-    return false;
-  } catch (e) {
-    console.error("Token validation failed", e);
-    return false;
-  }
-}
 const adminLogin = async (req, res) => {
   try {
     const { email, password, remember_me } = req.body;

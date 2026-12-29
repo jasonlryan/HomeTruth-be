@@ -351,46 +351,6 @@ User's latest message: "${userMessage}"
     }
   },
   
-  // Clear conversation history (restart chat)
-async clearChatHistory(req, res) {
-    try {
-      const user_id = req.user?.id;
-      const { budgetCalculationId } = req.params;
-      
-      if (!user_id) {
-        return res.status(401).json({ success: false, message: 'Unauthorized' });
-      }
-      
-      const budgetCalculation = await BudgetCalculation.findOne({
-        where: { id: budgetCalculationId, user_id }
-      });
-      
-      if (!budgetCalculation) {
-        return res.status(404).json({
-          success: false,
-          message: 'Budget calculation not found'
-        });
-      }
-      
-      // Reset conversation history to just the system message
-      await budgetCalculation.update({
-        conversation_history: JSON.stringify([aiChatSystemMessage])
-      });
-      
-      return res.status(200).json({
-        success: true,
-        message: 'Chat history cleared successfully'
-      });
-      
-    } catch (error) {
-      console.error('Error clearing chat history:', error);
-      return res.status(500).json({
-        success: false,
-        message: 'Internal server error'
-      });
-    }
-  },
-  
   // Manually update specific field (for when extraction fails)
 async updateBudgetField(req, res) {
     try {
