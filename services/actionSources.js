@@ -15,7 +15,7 @@ const items = require("./homeItemService")({
 });
 const query = (transaction, sql, ...replacements) =>
   db.query(sql, { transaction, replacements, type: QueryTypes.SELECT });
-const {annual,reject}=require("./actionPolicy");
+const { annual, reject } = require("./actionPolicy");
 const id = (x) => (Number.isSafeInteger(x) && x > 0 ? x : reject());
 const signals = {
   comparison: ["Personal", "alternatives", "comparable"],
@@ -242,10 +242,11 @@ async function discover(user, input, tx) {
         home,
       );
       if (!locked || locked.version !== item.version) reject();
-      await q(
-        "SELECT id FROM home_item_evidence WHERE item_id=? FOR UPDATE",
+      const links = await q(
+        "SELECT id,created_at FROM home_item_evidence WHERE item_id=? FOR UPDATE",
         item.id,
       );
+      if (!links.length) continue;
       const full = await items.get(user, home, item.id);
       const label = String(
         item.record.name || item.record.identity.model || "Equipment",
@@ -269,7 +270,8 @@ async function discover(user, input, tx) {
           .find(
             (l) =>
               /\bfilters?\b/i.test(l) &&
-              /clean|rinse|replace|wash|check/i.test(l),
+              /\b(clean|rinse|replace|wash|check)\b/i.test(l) &&
+              !/\b(not|never|avoid|cannot|mustn.t|don.t|no)\b/i.test(l),
           );
         if (line)
           result.push(
@@ -305,7 +307,13 @@ async function discover(user, input, tx) {
                   " · " +
                   event.summary +
                   " No damage confirmed.",
-                { itemId: item.id, occurredAt: event.occurredAt },
+                {
+                  itemId: item.id,
+                  occurredAt: event.occurredAt,
+                  receivedAt: links.find(
+                    (l) => l.id === event.source.evidenceId,
+                  )?.created_at,
+                },
               ),
             );
     }
@@ -320,6 +328,7 @@ async function discover(user, input, tx) {
       auth.id,
     );
     if (
+      ["owner", "tenant", "buyer"].includes(auth.relationship_type) &&
       previous.length &&
       prefs &&
       (prefs.communication_tone || prefs.communication_style)

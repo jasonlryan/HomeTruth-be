@@ -988,7 +988,12 @@ const chatController = {
 
       const surveyIntent = surveyHandoff.isSurveyRequest(userMessage);
       const surveyOffer = surveyIntent && surveyHandoff.isFindingsRequest(userMessage);
-      const assistantReply = surveyIntent ? (surveyOffer ? surveyHandoff.reply : 'This request needs a different document operation. I can check survey findings after you log in.') : manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage)
+      // Anonymous sessions have no authenticated home record. Never guess a personal date.
+      const serviceDate = /\b(?:when|last service date|date of)\b/i.test(userMessage) &&
+        /\b(?:was|last|previous)\b/i.test(userMessage) && /\bservic(?:e|ed|ing)\b/i.test(userMessage);
+      const assistantReply = serviceDate && !surveyIntent
+        ? "The last service date is unknown here. Sign in to keep this question and prepare a private request for the service record."
+        : surveyIntent ? (surveyOffer ? surveyHandoff.reply : 'This request needs a different document operation. I can check survey findings after you log in.') : manualHandoffEnabled && manualHandoff.isAssistanceRequest(userMessage)
         ? manualHandoff.reply
         : await answerGuestQuestion(userMessage, currentSessionId);
 

@@ -58,6 +58,20 @@ module.exports = async ({
     const find = (rows) => rows.find((c) => c.origin === origin);
     const card = find(await req(ctx, auth));
     assert(card, origin);
+    await req(
+      { ...ctx, key: card.key + "-stale", decision: "review" },
+      auth,
+      409,
+    );
+    assert.equal(
+      (
+        await sql(
+          "SELECT COUNT(*) n FROM recommendations WHERE source_key=?",
+          card.key,
+        )
+      )[0].n,
+      0,
+    );
     const review = find(
       await req({ ...ctx, key: card.key, decision: "review" }, auth),
     );
@@ -125,21 +139,42 @@ module.exports = async ({
   assert.equal((await comparison()).value.choice, pair[0].id);
   await req({ ...shortlist, bookmark: pair[1].id, decision: "discard" });
   assert.equal((await req(shortlist)).length, 0);
-  const sessionId = uuid(),
-    claim = (who) =>
-      require("../services/guestChatClaim")(
-        { db, ...M, Claim: require("../models/guestChatClaim") },
-        { userId: who, sessionId },
-      );
-  await M.GuestChatSession.create({
-    session_id: sessionId,
-    user_message: "When was the boiler serviced?",
-    assistant_reply: "The service date is unknown.",
-  });
-  await assert.rejects(claim(null));
-  const guest = await claim(uid);
-  assert.equal((await claim(uid)).conversation_id, guest.conversation_id);
-  await assert.rejects(claim(other.id));
+  const chat = async (path, data, auth, expected = 200) => {
+    const res = await fetch(
+      "http://127.0.0.1:" + port + "/api/ai_chat/" + path,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(auth ? { authorization: auth } : {}),
+        },
+        body: JSON.stringify(data),
+      },
+    );
+    assert.equal(res.status, expected);
+    return (await res.json()).data;
+  };
+  const message = "When was the boiler last serviced?";
+  const initial = await chat("anonymous", { userMessage: message });
+  assert.match(initial.reply, /date is unknown/);
+  const claim = (auth, expected) =>
+    chat(
+      "claim-guest-session",
+      { guest_session_id: initial.session_id },
+      auth,
+      expected,
+    );
+  await claim(null, 401);
+  const guest = await claim(token);
+  assert.equal((await claim(token)).conversation_id, guest.conversation_id);
+  await claim(otherToken, 409);
+  const [copy] = await sql(
+    "SELECT userMessage,assistantReply FROM chat_histories WHERE user_id=? AND conversation_id=?",
+    uid,
+    guest.conversation_id,
+  );
+  assert.equal(copy.userMessage, message);
+  assert.equal(copy.assistantReply, initial.reply);
   const expired = uuid();
   await M.GuestChatSession.create({
     session_id: expired,
@@ -203,6 +238,14 @@ module.exports = async ({
     field_id: fields.fields[0].id,
   });
   const transfer = await history(area, "transfer", {});
+  const tasks = await call("/tasks");
+  assert.equal(tasks.status, 200);
+  assert(JSON.stringify(tasks.body).includes("first week"));
+  assert(
+    !JSON.stringify(
+      (await call("/tasks", "GET", null, otherToken)).body,
+    ).includes("first week"),
+  );
   assert.equal((await transfer("save")).value.date, null);
   await offer.update({ status: "withdrawn" });
   assert(!(await req(area)).some((c) => c.origin === "transfer"));
@@ -263,6 +306,31 @@ module.exports = async ({
     outcome: "unresolved",
     events,
   };
+  await item.update({ record: { ...item.record, deviceJourney } });
+  const original = (await req(area)).find((x) => x.origin === "event");
+  assert(original);
+  for (const invalid of [
+    [events[1], events[0], events[2]],
+    events.map((e) => ({ ...e, evidenceId: 99999999 })),
+  ]) {
+    await item.update({
+      record: {
+        ...item.record,
+        deviceJourney: { ...deviceJourney, events: invalid },
+      },
+    });
+    assert(!(await req(area)).some((x) => x.origin === "event"));
+  }
+  await item.update({
+    record: {
+      ...item.record,
+      deviceJourney: {
+        ...deviceJourney,
+        events: events.map((e) => ({ ...e, summary: "Correction" })),
+      },
+    },
+  });
+  await req({ ...area, key: original.key, decision: "review" }, token, 409);
   await item.update({ record: { ...item.record, deviceJourney } });
   const alert = await history(area, "event", {});
   assert.equal((await alert()).value.state, "suspected");

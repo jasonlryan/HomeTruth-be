@@ -1,5 +1,5 @@
 "use strict";
-const {digest}=require("./recommendationPolicy");
+const { digest } = require("./recommendationPolicy");
 const reject = (
   message = "Check the current source and your access.",
   statusCode = 409,
@@ -162,4 +162,12 @@ function amend(c, prior, d, op) {
       reject();
   }
 }
-module.exports={annual,prepare,amend,previewToken,household,reject,today};
+module.exports = {
+  annual,
+  prepare,
+  amend,
+  previewToken,
+  household,
+  reject,
+  today,
+};

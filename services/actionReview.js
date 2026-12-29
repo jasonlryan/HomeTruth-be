@@ -4,7 +4,13 @@ const { discover, query, reject } = require("./actionSources");
 const { digest, transition, version } = require("./recommendationPolicy");
 const { record, update, write } = require("./recommendations").ledger;
 const { PropertyTask, PropertyTaskStatusEvent } = require("../models");
-const {prepare,amend,previewToken,household,today}=require("./actionPolicy");
+const {
+  prepare,
+  amend,
+  previewToken,
+  household,
+  today,
+} = require("./actionPolicy");
 async function observations(user, home, tx) {
   const result = [];
   const { readAccount } = require("./propertyConcernAccount");
@@ -81,12 +87,24 @@ async function review(user, input) {
     };
     const cards = [];
     if (input.key && !result.some((c) => c.key === input.key)) reject();
+    // Resolve the whole shortlist under one owner lock, including prior decisions.
+    const saved = result.length
+      ? await q(
+          "SELECT * FROM recommendations WHERE owner_id=? AND source_key IN (?) FOR UPDATE",
+          user,
+          result.map((c) => c.key),
+        )
+      : [];
+    const byKey = new Map(saved.map((row) => [row.source_key, row]));
+    const actions = saved.length
+      ? await q(
+          "SELECT * FROM approved_actions WHERE recommendation_id IN (?) FOR UPDATE",
+          saved.map((r) => r.id),
+        )
+      : [];
+    const byId = new Map(actions.map((row) => [row.recommendation_id, row]));
     for (const c of result) {
-      let [r] = await q(
-        "SELECT * FROM recommendations WHERE owner_id=? AND source_key=? FOR UPDATE",
-        user,
-        c.key,
-      );
+      let r = byKey.get(c.key);
       const active = c.key === input.key;
       if (!r && active) {
         if (input.decision !== "review") reject();
@@ -101,7 +119,7 @@ async function review(user, input) {
           home,
           targetRelationship: auth?.id,
           targetRevision: auth?.access_revision,
-          receivedAt: new Date().toISOString(),
+          receivedAt: c.values.receivedAt || new Date().toISOString(),
         };
         const [id] = await write(
           tx,
@@ -122,12 +140,7 @@ async function review(user, input) {
         [r] = await q("SELECT * FROM recommendations WHERE id=?", id);
         await record(ctx, r, "suggest");
       }
-      let [action] = r
-        ? await q(
-            "SELECT * FROM approved_actions WHERE recommendation_id=? FOR UPDATE",
-            r.id,
-          )
-        : [];
+      let action = r && byId.get(r.id);
       if (active && input.decision !== "review") {
         const { decision, revision, details: d = {} } = input;
         if (input.id !== r.id) reject();
@@ -360,7 +373,7 @@ async function review(user, input) {
         title: r?.title || c.title,
         id: r?.id,
         revision: r?.revision,
-        receivedAt: r?.basis.receivedAt,
+        receivedAt: r?.basis.receivedAt || c.values.receivedAt,
         status: r?.status || "available",
         reviewOn: r?.review_on,
         taskId: action?.task_id,
@@ -401,14 +414,20 @@ async function communication(user, home, relationship) {
   if (!relationship?.id || !relationship.access_revision) return null;
   const [row] = await query(
     null,
-    "SELECT a.outcome FROM approved_actions a JOIN recommendations r ON a.recommendation_id=r.id WHERE r.owner_id=? AND r.scope='personal' AND r.status='approved' AND a.status='planned' AND r.basis->>'$.origin'='preference' AND r.basis->>'$.home'=? AND r.basis->>'$.targetRelationship'=? AND r.basis->>'$.targetRevision'=? ORDER BY r.id DESC LIMIT 1",
+    "SELECT a.outcome,a.status,p.communication_tone,p.communication_style FROM approved_actions a JOIN recommendations r ON a.recommendation_id=r.id JOIN profile_preferences p ON p.user_id=r.owner_id AND p.use_profile_personalization=1 WHERE r.owner_id=? AND r.scope='personal' AND r.status='approved' AND r.basis->>'$.origin'='preference' AND r.basis->>'$.home'=? AND r.basis->>'$.targetRelationship'=? AND r.basis->>'$.targetRevision'=? ORDER BY r.id DESC LIMIT 1",
     user,
     String(home),
     String(relationship.id),
     String(relationship.access_revision),
   );
   const value = row?.outcome?.value;
-  if (!value || value.withdrawnAt || Date.parse(value.expires) <= Date.now())
+  if (
+    !value ||
+    row.status !== "planned" ||
+    value.withdrawnAt ||
+    !(Date.parse(value.expires) > Date.now()) ||
+    Object.keys(value.selected).some((key) => row[key] !== value.selected[key])
+  )
     return null;
   return Object.values(value.selected)
     .filter((x) =>
