@@ -1,4 +1,5 @@
-const { SavedNote, User, ChatHistory, BudgetCalculation } = require('../../models/index');
+const quota = require('../../services/savedItemQuota');
+const { SavedNote, BudgetCalculation } = require('../../models/index');
 const { Op } = require("sequelize");
 
 const savedNoteController = {
@@ -16,62 +17,8 @@ const savedNoteController = {
                 });
             }
 
-            // Check combined limit: saved notes + saved budget calculations should be less than 5
-            const existingNotesCount = await SavedNote.count({
-                where: { user_id }
-            });
-            
-            const savedBudgetCalculationsCount = await BudgetCalculation.count({
-                where: { user_id, is_saved: true }
-            });
-            
-            const totalSavedItems = existingNotesCount + savedBudgetCalculationsCount;
-    
-            if (totalSavedItems >= 5) {
-                return res.status(400).json({
-                    success: false,
-                    message: `You cannot create more saved items. You currently have ${existingNotesCount} saved notes and ${savedBudgetCalculationsCount} saved budget calculations (total: ${totalSavedItems}/5).`
-                });
-            }
-
-            // Verify the chat history record exists and belongs to the user
-            const chatRecord = await ChatHistory.findOne({
-                where: {
-                    id: chat_history_id,
-                    user_id: parseInt(user_id)
-                }
-            });
-
-            if (!chatRecord) {
-                return res.status(404).json({
-                    success: false,
-                    message: 'Chat history record not found or does not belong to this user'
-                });
-            }
-
-            // Check if this chat is already saved as a note
-            const existingNote = await SavedNote.findOne({
-                where: {
-                    user_id: parseInt(user_id),
-                    id: chat_history_id
-                }
-            });
-
-            if (existingNote) {
-                return res.status(409).json({
-                    success: false,
-                    message: 'This chat message is already saved as a note'
-                });
-            }
-    
-            const savedNote = await SavedNote.create({
-                user_id,
-                chat_history_id: chat_history_id,
-                title: title || `Note from ${new Date().toLocaleDateString()}`,
-                user_message: chatRecord.userMessage,
-                assistant_reply: chatRecord.assistantReply
-            });
-    
+            const { savedNote, savedNotesCount, totalSavedItems } =
+                await quota.saveNote(user_id, chat_history_id, title);
             res.status(201).json({
                 success: true,
                 message: "Note saved successfully",
@@ -83,11 +30,12 @@ const savedNoteController = {
                         assistant_reply: savedNote.assistant_reply,
                         created_at: savedNote.createdAt
                     },
-                    savedNotesCount: existingNotesCount + 1,
-                    totalSavedItems: totalSavedItems + 1
+                    savedNotesCount,
+                    totalSavedItems
                 }
             });
         } catch (error) {
+            if (error instanceof quota.SavedItemError) return res.status(error.status).json(error.body);
             console.error("Error creating saved note:", error);
             res.status(500).json({
                 success: false,
@@ -110,9 +58,9 @@ const savedNoteController = {
             
             if (search) {
                 whereClause[Op.or] = [
-                    { title: { [Op.iLike]: `%${search}%` } },
-                    { user_message: { [Op.iLike]: `%${search}%` } },
-                    { assistant_reply: { [Op.iLike]: `%${search}%` } }
+                    { title: { [Op.like]: `%${search}%` } },
+                    { user_message: { [Op.like]: `%${search}%` } },
+                    { assistant_reply: { [Op.like]: `%${search}%` } }
                 ];
             }
 
@@ -247,17 +195,7 @@ const savedNoteController = {
 
             await savedNote.destroy();
 
-            // Get updated counts
-            const remainingNotesCount = await SavedNote.count({
-                where: { user_id }
-            });
-            
-            const savedBudgetCalculationsCount = await BudgetCalculation.count({
-                where: { user_id, is_saved: true }
-            });
-            
-            const totalSavedItems = remainingNotesCount + savedBudgetCalculationsCount;
-
+            const { notes: remainingNotesCount, used: totalSavedItems } = await quota.usage(user_id);
             res.status(200).json({
                 success: true,
                 message: "Note deleted successfully",
@@ -290,14 +228,14 @@ const savedNoteController = {
             
             if (search) {
                 notesWhereClause[Op.or] = [
-                    { title: { [Op.iLike]: `%${search}%` } },
-                    { user_message: { [Op.iLike]: `%${search}%` } },
-                    { assistant_reply: { [Op.iLike]: `%${search}%` } }
+                    { title: { [Op.like]: `%${search}%` } },
+                    { user_message: { [Op.like]: `%${search}%` } },
+                    { assistant_reply: { [Op.like]: `%${search}%` } }
                 ];
                 
                 budgetWhereClause[Op.or] = [
-                    { name: { [Op.iLike]: `%${search}%` } },
-                    { location: { [Op.iLike]: `%${search}%` } }
+                    { name: { [Op.like]: `%${search}%` } },
+                    { location: { [Op.like]: `%${search}%` } }
                 ];
             }
 
@@ -349,6 +287,7 @@ const savedNoteController = {
 
             // Apply pagination to combined results
             const totalItems = combinedItems.length;
+            const { used, limit: savedItemLimit } = await quota.usage(user_id);
             const paginatedItems = combinedItems.slice(offset, offset + parseInt(limit));
 
             res.status(200).json({
@@ -362,7 +301,8 @@ const savedNoteController = {
                         itemsPerPage: parseInt(limit),
                         savedNotesCount: notesCount,
                         savedBudgetCalculationsCount: budgetCount,
-                        totalSavedItems: notesCount + budgetCount
+                        totalSavedItems: used,
+                        savedItemLimit
                     }
                 }
             });
