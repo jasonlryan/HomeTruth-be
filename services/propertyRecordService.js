@@ -1,4 +1,4 @@
-const propertyAccess = require("./propertyAccess");
+const { propertyAccess } = require("./propertyAccess");
 const hasCurrentReadPermission = require("./propertyReadPermission");
 const crypto = require("crypto");
 const {
@@ -44,8 +44,6 @@ const RELATIONSHIP_TYPES = new Set([
   "viewer",
   "other",
 ]);
-
-const MANAGE_PERMISSION_LEVELS = new Set(["manage", "admin"]);
 
 class PropertyRecordError extends Error {
   constructor(message, statusCode = 400) {
@@ -284,7 +282,7 @@ class PropertyRecordService {
   }
 
   static async getPropertyRecord(userId, propertyId) {
-    const relationship = await requirePropertyPermission({ userId, propertyId });
+    const relationship = await requirePropertyPermission({ userId, propertyId, permission: "read" });
 
     const property = await Property.findByPk(propertyId);
     if (!property) {
@@ -296,7 +294,7 @@ class PropertyRecordService {
 
   static async updatePropertyRecord(userId, propertyId, payload) {
     const relationship = await requirePropertyPermission({
-      userId, propertyId, allowedLevels: MANAGE_PERMISSION_LEVELS,
+      userId, propertyId, permission: "manage",
     });
 
     return sequelize.transaction(async (transaction) => {

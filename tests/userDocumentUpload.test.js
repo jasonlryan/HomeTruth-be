@@ -45,7 +45,7 @@ function fixture(options = {}) {
         if (options.linkFails) throw Error('link unavailable');
         const row = { id: 20, ...values }; transaction.links.push(row); return row;
       } }
-    }, './pilotAnalyticsService': { recordEventSilently: async () => null }
+    }, './pilotAnalyticsService': options.analytics || { recordEventSilently: async () => null }
   });
   const { UserDocumentController } = load('Controllers/userDocumentController.js', {
     fs: { existsSync: name => files.has(name), unlinkSync: name => { if (options.fileCleanupFails) throw Error('Cannot remove file'); files.delete(name); } },
@@ -231,4 +231,21 @@ test('candidate link recheck uses shared read permission and fetches only reques
   permission = null;
   await assert.rejects(service.listAccessibleDocumentIds(7, 10, [22]), { statusCode: 404 });
   assert.equal(calls, 1);
+});
+
+test('a failed pilot event leaves the owned upload and link committed', async t => {
+  const analytics = load('services/pilotAnalyticsService.js', {
+    '../models': {}, sequelize: require('sequelize'),
+  });
+  const record = t.mock.method(analytics, 'recordEvent', async () => { throw Error('offline'); });
+  const f = fixture({ analytics });
+  const res = await f.upload();
+  assert.equal(res.body.success, true);
+  assert.equal(f.committed.length, 1);
+  assert.equal(f.transactions[0].links.length, 1);
+  const [payload, options] = record.mock.calls[0].arguments;
+  assert.equal(payload.eventName, 'document_linked');
+  assert.equal(payload.userId, 7);
+  assert.equal(payload.propertyId, 10);
+  assert.equal(options.transaction, f.transactions[0]);
 });

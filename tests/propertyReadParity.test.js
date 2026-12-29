@@ -224,3 +224,15 @@ test('read-only members get 403 for writes and review locks the relationship in 
   };
   assert.equal(await f.tasks.reviewAuthority(7, 10, transaction), member);
 });
+
+test('membership never grants an omitted or unknown permission', async () => {
+  const { propertyAccess } = require('../services/propertyAccess');
+  const { models } = fixture();
+  class Denied extends Error {
+    constructor(message, statusCode) { super(message); this.statusCode = statusCode; }
+  }
+  const check = propertyAccess(models.PropertyPerson, Denied, 'Denied');
+  for (const permission of [undefined, 'unknown', 'manage']) {
+    await assert.rejects(check({ userId: 7, propertyId: 10, permission }), { statusCode: 403 });
+  }
+});

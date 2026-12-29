@@ -1,4 +1,4 @@
-const propertyAccess = require("./propertyAccess");
+const { propertyAccess } = require("./propertyAccess");
 const sourceAccess = require("./propertyContextSourceAccess");
 const factOrigin = require("./propertyFactOrigin");
 const sequelize = require("../config/database");
@@ -11,9 +11,6 @@ const {
   UserDocument,
 } = require("../models");
 const PilotAnalyticsService = require("./pilotAnalyticsService");
-
-const READ_PERMISSION_LEVELS = new Set(["read", "contribute", "manage", "admin"]);
-const CONTRIBUTOR_PERMISSION_LEVELS = new Set(["contribute", "manage", "admin"]);
 
 const FACT_TAXONOMY = {
   maintenance: new Set(["last_service_date", "next_service_due"]),
@@ -308,7 +305,7 @@ class PropertyFactService {
     await requirePropertyPermission({
       userId,
       propertyId: toIntegerId(propertyId, "propertyId"),
-      allowedLevels: READ_PERMISSION_LEVELS,
+      permission: "read",
       transaction: options.transaction,
     });
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
@@ -350,7 +347,7 @@ class PropertyFactService {
     await requirePropertyPermission({
       userId,
       propertyId: normalizedPropertyId,
-      allowedLevels: CONTRIBUTOR_PERMISSION_LEVELS,
+      permission: "contribute",
       transaction: options.transaction,
     });
 
@@ -424,7 +421,7 @@ class PropertyFactService {
       await requirePropertyPermission({
         userId,
         propertyId: normalizedPropertyId,
-        allowedLevels: CONTRIBUTOR_PERMISSION_LEVELS,
+        permission: "contribute",
         transaction,
       });
 

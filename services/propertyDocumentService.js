@@ -1,4 +1,4 @@
-const propertyAccess = require("./propertyAccess");
+const { propertyAccess } = require("./propertyAccess");
 const {
   PropertyDocument,
   PropertyPerson,
@@ -6,8 +6,6 @@ const {
 } = require("../models");
 const PilotAnalyticsService = require("./pilotAnalyticsService");
 
-const CONTRIBUTOR_PERMISSION_LEVELS = new Set(["contribute", "manage", "admin"]);
-const READ_PERMISSION_LEVELS = new Set(["read", "contribute", "manage", "admin"]);
 const RELEVANCE_VALUES = new Set([
   "primary",
   "evidence",
@@ -105,7 +103,7 @@ class PropertyDocumentService {
     await requirePropertyPermission({
       userId,
       propertyId: normalizedPropertyId,
-      allowedLevels: CONTRIBUTOR_PERMISSION_LEVELS,
+      permission: "contribute",
       transaction: options.transaction,
     });
     return normalizedPropertyId;
@@ -117,7 +115,7 @@ class PropertyDocumentService {
     await requirePropertyPermission({
       userId: options.userId,
       propertyId: normalizedPropertyId,
-      allowedLevels: READ_PERMISSION_LEVELS,
+      permission: "read",
       transaction: options.transaction,
     });
     const links = await PropertyDocument.findAll({
@@ -160,7 +158,7 @@ class PropertyDocumentService {
     await requirePropertyPermission({
       userId,
       propertyId: normalizedPropertyId,
-      allowedLevels: READ_PERMISSION_LEVELS,
+      permission: "read",
     });
     if (!documentIds.length) return [];
     const links = await PropertyDocument.findAll({
@@ -188,7 +186,7 @@ class PropertyDocumentService {
     await requirePropertyPermission({
       userId,
       propertyId: normalizedPropertyId,
-      allowedLevels: CONTRIBUTOR_PERMISSION_LEVELS,
+      permission: "contribute",
       transaction: options.transaction,
     });
 
