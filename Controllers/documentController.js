@@ -9,7 +9,7 @@ const UrlScraper = require('../utils/urlScraper');
 const MetadataSuggestionService = require('../services/metadataSuggestionService');
 const { v4: uuidv4 } = require('uuid');
 const sequelize = require('../config/database');
-const { Op } = require('sequelize');
+const documentLibraryQuery = require('../services/documentLibraryQuery');
 
 // Configure multer for file uploads
 const storage = multer.diskStorage({
@@ -192,8 +192,6 @@ const documentController = {
   async getUserDocuments(req, res) {
     try {
       const user_id = req.user?.id;
-      const { page = 1, limit = 10, category, entryMethod, search } = req.query;
-
       if (!user_id) {
         return res.status(401).json({
           success: false,
@@ -201,29 +199,14 @@ const documentController = {
         });
       }
 
-      const offset = (page - 1) * limit;
-
-      // Build where clause
-      const where = {};
-      if (category) {
-        where.category = category;
+      const query = documentLibraryQuery(req.query);
+      if (!query) {
+        return res.status(400).json({ success: false, message: 'Invalid document list parameters' });
       }
-      if (entryMethod) {
-        where.entryMethod = entryMethod;
-      }
-      if (search) {
-        where[Op.or] = [
-          { title: { [Op.like]: `%${search}%` } },
-          { filename: { [Op.like]: `%${search}%` } },
-          { originalName: { [Op.like]: `%${search}%` } }
-        ];
-      }
-
+      const { limit, offset } = query;
+      const page = offset / limit + 1;
       const { count, rows: documents } = await Document.findAndCountAll({
-        where: where,
-        order: [['processedAt', 'DESC']],
-        limit: parseInt(limit),
-        offset: offset,
+        ...query,
         attributes: ['id', 'sessionId', 'title', 'filename', 'originalName', 'fileType', 'fileSize', 'chunksCount', 'category', 'priority', 'source', 'tags', 'entryMethod', 'url', 'processedAt', 'createdAt', 'documentId']
       });
 
@@ -305,12 +288,12 @@ const documentController = {
         data: {
           documents: formattedDocuments,
           total_count: count,
-          current_page: parseInt(page),
+          current_page: page,
           total_pages: Math.ceil(count / limit),
           has_more: offset + documents.length < count,
           pagination: {
-            page: parseInt(page),
-            limit: parseInt(limit),
+            page,
+            limit,
             total: count,
             total_pages: Math.ceil(count / limit)
           }

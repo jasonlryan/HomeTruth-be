@@ -1,0 +1,86 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const query = require('../services/documentLibraryQuery');
+
+test('library defaults, stable sorting and malformed parameters', () => {
+  assert.deepEqual(query({ search: '   ' }), {
+    where: {}, limit: 10, offset: 0, order: [['processedAt', 'DESC'], ['id', 'DESC']],
+  });
+  for (const input of [{ page: '-1' }, { limit: '0' }, { search: ['x'] }, { category: {} }]) {
+    assert.equal(query(input), null);
+  }
+});
+
+// Set HT370_MYSQL_PORT to the loopback port of an isolated MySQL 8 fixture.
+test('search shared sources before counting and paginating', { skip: !process.env.HT370_MYSQL_PORT }, async t => {
+  const port = Number(process.env.HT370_MYSQL_PORT);
+  assert.ok(Number.isInteger(port) && port > 1024 && port !== 3306);
+  Object.assign(process.env, {
+    NODE_ENV: 'test', PORT: '0', DB_HOST: '127.0.0.1', DB_PORT: String(port),
+    DB_NAME: 'ht370_test', DB_USER: 'fixture', DB_PASSWORD: 'fixture',
+    JWT_SECRET: 'fixture', SENDGRID_API_KEY: 'fixture', OPENAI_API_KEY: 'fixture',
+    FRONTEND_URL: 'fixture', APP_NAME: 'fixture', SERVER_BASE_URL: 'fixture',
+    AGENCY_REF: 'fixture', CLIENT_ID: 'fixture', CLIENT_SECRET: 'fixture',
+    QDRANT_URL: 'http://127.0.0.1:1', AUTO_SYNC_DB: 'false',
+  });
+  const express = require('express');
+  const jwt = require('jsonwebtoken');
+  const { Document, User, UserDocument } = require('../models');
+
+  for (const model of [Document, User, UserDocument]) await model.sync();
+  const app = express();
+  app.use('/api/documents', require('../routes/documentRoutes'));
+  const server = app.listen(0, '127.0.0.1');
+  await require('node:events').once(server, 'listening');
+  t.after(() => server.close());
+  const owner = await User.create({ email: 'admin@example.invalid', role: 'admin', password: 'fixture' });
+  const token = jwt.sign({ id: owner.id, role: 'admin' }, process.env.JWT_SECRET);
+  const sessionId = require('node:crypto').randomUUID();
+  t.after(async () => {
+    await UserDocument.destroy({ where: { user_id: owner.id } });
+    await Document.destroy({ where: { sessionId } });
+    await owner.destroy();
+  });
+  t.after(() => User.sequelize.close());
+  await UserDocument.create({ user_id: owner.id, name: 'HiddenOnly Boiler', file_path: 'fixture', file_type: 'pdf', file_size: 2 });
+  const rows = await Document.bulkCreate(Array.from({ length: 25 }, (_, i) => ({
+    sessionId, filename: 'fixture.pdf', originalName: 'guide.pdf', fileType: '.pdf', fileSize: 1,
+    title: i < 12 ? 'Boiler' : 'Roof', processedAt: new Date('2026-01-01'),
+    entryMethod: 'file_upload', category: i < 2 ? 'Heating' : 'General',
+    ...(i === 0 ? {
+      title: 'Boiler Winter', documentId: 'DOC-UNIQUE', tags: ['Boiler', 'Pipework', '50%!_'],
+      source: "Owner's guide", url: 'https://www.example.invalid/guide',
+      filename: 'stored-file.pdf', originalName: 'original-file.pdf',
+    } : {}),
+  })));
+  async function list(search, params = {}, status = 200) {
+    const url = 'http://127.0.0.1:' + server.address().port + '/api/documents/documents?';
+    const res = await fetch(url + new URLSearchParams({ search, ...params }), {
+      headers: status === 401 ? {} : { authorization: token },
+    });
+    assert.equal(res.status, status);
+    return (await res.json()).data;
+  }
+  await list('winter', {}, 401);
+  await list('winter', { page: '0' }, 400);
+  const last = await list(' ', { page: 3 });
+  assert.equal(last.total_count, 25);
+  assert.equal(last.documents.at(-1).id, rows[0].id);
+  for (const value of ['  WiNter ', 'doc-unique', 'PIPEwork', "owner's", 'example.invalid',
+    'stored-file', 'original-file', '%', '_', '50%!_', last.documents.at(-1).document_hash]) {
+    const data = await list(value);
+    assert.equal(data.total_count, 1, value);
+    assert.equal(data.documents[0].id, rows[0].id);
+  }
+  assert.equal((await list('HiddenOnly')).total_count, 0);
+  assert.equal((await list('heating')).total_count, 2);
+  assert.equal((await list('boiler', { category: 'Heating', entryMethod: 'file_upload' })).total_count, 2);
+  assert.equal((await list('boiler', { entryMethod: 'manual_entry' })).total_count, 0);
+  const first = await list('boiler');
+  const second = await list('boiler', { page: 2 });
+  assert.equal(first.total_count, 12);
+  assert.equal(first.total_pages, 2);
+  assert.equal(first.documents.length, 10);
+  assert.equal(second.documents.length, 2);
+  assert.deepEqual([...first.documents, ...second.documents].map(d => d.id), rows.slice(0, 12).reverse().map(d => d.id));
+});
