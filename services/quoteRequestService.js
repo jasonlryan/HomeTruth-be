@@ -79,6 +79,7 @@ async function run(userId, propertyId, taskId, body, action) {
       return { ...(evidenceAvailable ? result : withoutSource(result)), evidenceAvailable };
     }
     if (sourceError) throw sourceError;
+    if (!serviceReminder && await QuoteRequest.findOne({ where: { property_id: propertyId, task_id: taskId, created_by_user_id: userId, source_kind: 'works' }, transaction })) throw new QuoteError('Continue in the repair record.', 409);
     if (current.itemId && body.sourceCycle !== current.cycle) throw new QuoteError('This service reminder changed. Reopen it before continuing.', 409);
     if (action === 'save') {
       const values = fields(body);
