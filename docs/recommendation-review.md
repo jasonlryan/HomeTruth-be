@@ -15,3 +15,11 @@ All paths below use the authenticated /api/property-records/{propertyId} prefix.
 - KAN-65 source adapters call scopedReview with an authenticated user ID and a server-side resolver that reloads the source within the supplied transaction. Never pass client claims as the resolver. Programme adapters must check campaign authorisation, suppression and consent before producing aggregate-only facts. Keep personal work outside property queues.
 
 The rules and action vocabulary are data files in services. Test scenarios live separately. Run node --test tests/*.test.js and scripts/verify-repair-http.js using a migrated, disposable localhost kan64_* database. The latter stubs only external analysis and search for the upload fixture. It exercises real PDF extraction, SQL, approval rollback, duplicate handling and repair services. Real provider transport remains outside this rehearsal.
+
+## Clarification, ordering and outcome evidence
+
+The review displays clarification for unresolved alternatives and vague instructions. An edit creates a new revision. The API repeats the check at approval. This is a bounded text check. Personal and programme adapters must also set ambiguous when a source lookup has multiple candidates.
+
+A home edit can supply after with one earlier recommendation ID, omit to preserve or explicitly clear with null. Only an accessible predecessor in the same review scope is eligible. Earlier IDs ensure acyclic chains. The API checks the result again on approval. Completing the predecessor never approves its successor. Dependency and outcome history use the existing basis, decision snapshot and outcome JSON.
+
+Trusted scopedReview resolvers may return after for an earlier same-owner, same-scope and same-grant recommendation. Pass decision progress with id, revision and status to record progress. Only the resolver can supply evidence, using basis reported, observed, verified or inconclusive. Observations and verifications require a scoped proof reference. Inconclusive results require uncertainty and cannot release a dependent action. A household task update only reports status. Separate inspection evidence remains authoritative for the condition of the home.

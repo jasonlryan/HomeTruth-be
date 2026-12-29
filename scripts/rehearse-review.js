@@ -137,6 +137,89 @@ module.exports = async ({
     await models.PropertyTask.count({ where: { property_id: home.id } }),
     1,
   );
+  const follow = async (actor) => ({
+    ...(await decisionSource(actor)),
+    reference: "compare-result",
+    after: personal.id,
+    title: "Check it.",
+  });
+  const scoped = (resolve, input) =>
+    reviewService.scopedReview(user.id, resolve, input);
+  const uncertain = async (actor) => ({
+    ...(await decisionSource(actor)),
+    ambiguous: true,
+  });
+  const candidate = await scoped(uncertain);
+  await scoped(uncertain, {
+    id: candidate.id,
+    decision: "edit",
+    revision: 1,
+    title: "Check one listing",
+  });
+  await assert.rejects(
+    scoped(uncertain, { id: candidate.id, decision: "approve", revision: 2 }),
+    /matching source/,
+  );
+  const child = await scoped(follow);
+  assert(child.clarification && child.waiting);
+  const edited = await scoped(follow, {
+    id: child.id,
+    revision: 1,
+    decision: "edit",
+    title: "Check annual charges",
+  });
+  assert(!edited.clarification);
+  const accept = {
+    id: child.id,
+    revision: edited.revision,
+    decision: "approve",
+  };
+  await assert.rejects(scoped(follow, accept), /earlier action/);
+  const progress = {
+    id: personal.id,
+    revision: approved.revision,
+    decision: "progress",
+    status: "completed",
+  };
+  await assert.rejects(
+    scoped(
+      async (actor) => ({ ...(await decisionSource(actor)), current: false }),
+      progress,
+    ),
+  );
+  await assert.rejects(
+    scoped(
+      async (actor) => ({
+        ...(await decisionSource(actor)),
+        evidence: { basis: "verified" },
+      }),
+      progress,
+    ),
+  );
+  const result = await scoped(
+    async (actor) => ({
+      ...(await decisionSource(actor)),
+      evidence: { basis: "verified", proof: "comparison:1" },
+    }),
+    progress,
+  );
+  assert.equal(result.outcome.actor, user.id);
+  assert.equal(result.outcome.basis, "verified");
+  assert.equal((await scoped(follow)).status, "pending");
+  const accepted = await scoped(follow, accept);
+  assert.equal(accepted.status, "approved");
+  const cancelled = await scoped(follow, {
+    id: child.id,
+    revision: accepted.revision,
+    decision: "progress",
+    status: "cancelled",
+    basis: "verified",
+  });
+  assert.equal(cancelled.outcome.basis, "reported");
+  assert.equal(cancelled.status, "cancelled");
+  console.log(
+    "PASS scoped prerequisites, fresh approval, evidence, cancellation and revoked authority",
+  );
   const generated = await call("/tasks/generate", "POST", {});
   assert.equal(generated.status, 201, JSON.stringify(generated.body));
   assert.equal(
@@ -146,6 +229,47 @@ module.exports = async ({
   const suggestions = await list();
   assert(suggestions.length > 0);
   const rule = suggestions[0];
+  const request = (r, decision, extra = {}) =>
+    call("/recommendations/" + r.id + "/decision", "POST", {
+      revision: r.revision,
+      decision,
+      ...extra,
+    });
+  assert.equal(
+    (await request(rule, "edit", { title: rule.title, after: rule.id })).status,
+    422,
+  );
+  assert.equal(
+    (await request(rule, "edit", { title: "Inspect either appliance." }))
+      .status,
+    200,
+  );
+  rule.revision++;
+  assert((await list()).find((r) => r.id === rule.id).clarification);
+  assert.equal((await request(rule, "approve")).status, 422);
+  assert.equal(
+    (
+      await request(rule, "edit", {
+        title: "Check the first service record",
+        after: initial.id,
+      })
+    ).status,
+    200,
+  );
+  rule.revision++;
+  assert((await list()).find((r) => r.id === rule.id).waiting);
+  assert.equal((await request(rule, "approve")).status, 422);
+  // Explicitly revise the plan without changing the original repair.
+  assert.equal(
+    (
+      await request(rule, "edit", {
+        title: "Check the first service record",
+        after: null,
+      })
+    ).status,
+    200,
+  );
+  rule.revision++;
   const saved = await call(
     "/recommendations/" + rule.id + "/decision",
     "POST",
@@ -162,6 +286,28 @@ module.exports = async ({
   );
   assert.equal(outcomes[0].status, "completed");
   assert.equal(outcomes[0].outcome.basis, "reported");
+  const db = require("../config/database");
+  const opts = { replacements: [saved.body.data.taskId] };
+  await db.query(
+    "UPDATE approved_actions SET outcome=JSON_REMOVE(outcome,'$.history') WHERE task_id=?",
+    opts,
+  );
+  assert.equal(
+    (
+      await call("/tasks/" + saved.body.data.taskId, "PATCH", {
+        status: "open",
+      })
+    ).status,
+    200,
+  );
+  const [reopened] = await db.query(
+    "SELECT outcome FROM approved_actions WHERE task_id=?",
+    opts,
+  );
+  assert.deepEqual(
+    reopened[0].outcome.history.map((e) => e.taskStatus),
+    ["completed", "open"],
+  );
   console.log(
     "PASS rollback and retry, personal isolation, non-document rule approval and reported outcome",
   );

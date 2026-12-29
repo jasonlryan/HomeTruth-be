@@ -1,3 +1,4 @@
+const { clarification, prerequisite, outcome } = require("./reviewConstraints");
 const db = require("../config/database");
 const { QueryTypes } = require("sequelize");
 const {
@@ -54,6 +55,7 @@ async function record(ctx, row, decision, reason = null) {
         authority: auth.id,
         accessRevision: auth.access_revision,
         source: row.source_key,
+        after: row.basis?.after ?? null,
       }),
     ],
   );
@@ -266,6 +268,26 @@ async function update(ctx, row, next, decision) {
   );
   await record(ctx, row, decision, next.reason);
 }
+async function dependency(ctx, row) {
+  const after = row.basis.after;
+  if (after == null) return null;
+  prerequisite(row.id, after);
+  const [parent] = await rows(ctx, after);
+  if (
+    !parent ||
+    !["approved", "pending", "deferred"].includes(parent.status) ||
+    !(await validate(ctx, parent))
+  )
+    return "The earlier evidence is unavailable. Review the dependency.";
+  if (
+    parent.status !== "approved" ||
+    parent.progress !== "completed" ||
+    !parent.outcome ||
+    parent.outcome.basis === "inconclusive"
+  )
+    return "Complete the earlier action first: " + parent.title;
+  return null;
+}
 async function list(user, home) {
   return db.transaction(async (tx) => {
     const ctx = await context(user, home, tx),
@@ -300,6 +322,9 @@ async function list(user, home) {
         reviewOn: row.review_on,
         status: row.status,
         verb: row.verb,
+        clarification: clarification(row.title),
+        waiting: await dependency(ctx, row),
+        after: row.basis.after ?? null,
         taskId: row.task_id,
         progress: row.progress,
         outcome: row.outcome,
@@ -328,6 +353,31 @@ async function decide(user, home, id, input) {
       return { taskId: row.task_id, replayed: true };
     if (row.revision !== input.revision) fail();
     const next = transition(row, input, today());
+    if (
+      input.decision === "edit" &&
+      Object.hasOwn(input, "after") &&
+      row.basis.after !== input.after
+    ) {
+      if (input.after !== null) {
+        prerequisite(row.id, input.after);
+        const [parent] = await rows(ctx, input.after);
+        if (
+          !parent ||
+          !["pending", "approved"].includes(parent.status) ||
+          !(await validate(ctx, parent))
+        )
+          fail();
+      }
+      row.basis.after = input.after;
+      await write(tx, "UPDATE recommendations SET basis=? WHERE id=?", [
+        JSON.stringify(row.basis),
+        row.id,
+      ]);
+    }
+    if (next.status === "approved") {
+      const reason = clarification(row.title) || (await dependency(ctx, row));
+      if (reason) fail(reason, 422);
+    }
     let taskId = null;
     if (next.status === "approved") {
       const b = row.basis;
@@ -394,19 +444,26 @@ async function recordProgress(tx, taskId, user, status) {
       : status === "open"
         ? "planned"
         : "cancelled";
-  const outcome =
-    status === "open"
-      ? null
-      : JSON.stringify({
-          actor: user,
-          at: new Date(),
-          basis: "reported",
-          taskStatus: status,
-        });
+  const [action] = await sql(
+    tx,
+    "SELECT id,status FROM approved_actions WHERE task_id=? FOR UPDATE",
+    [taskId],
+  );
+  if (!action) return;
+  if (action.status === "blocked" && progress !== "cancelled")
+    fail("Review the changed evidence before continuing.");
+  await saveProgress(tx, action.id, progress, {
+    ...outcome(user, progress),
+    taskStatus: status,
+  });
+}
+async function saveProgress(tx, id, status, result) {
+  // Preserve prior outcomes when an owner reopens a task.
   await write(
     tx,
-    "UPDATE approved_actions SET status=?,outcome=? WHERE task_id=?",
-    [progress, outcome, taskId],
+    `UPDATE approved_actions SET status=?,outcome=JSON_SET(CAST(? AS JSON),'$.history',
+     JSON_ARRAY_APPEND(COALESCE(JSON_EXTRACT(outcome,'$.history'),IF(outcome IS NULL,JSON_ARRAY(),JSON_ARRAY(outcome))),'$',CAST(? AS JSON))) WHERE id=?`,
+    [status, JSON.stringify(result), JSON.stringify(result), id],
   );
 }
 module.exports.recordProgress = recordProgress;
@@ -453,6 +510,8 @@ async function scopedReview(user, resolve, input = {}) {
       verb: target.verb,
       title: source.title,
     };
+    if (source.after != null) basis.after = source.after;
+    if (source.ambiguous === true) basis.ambiguous = true;
     const key = digest(basis),
       ctx = { tx, user, auth: { id: grant, access_revision: source.revision } };
     await sql(tx, "SELECT id FROM users WHERE id=? FOR UPDATE", [user]);
@@ -462,7 +521,7 @@ async function scopedReview(user, resolve, input = {}) {
       [user, key],
     );
     if (!row) {
-      if (input.decision) fail();
+      if (input.decision || input.id != null) fail();
       const [id] = await write(
         tx,
         "INSERT INTO recommendations(owner_id,scope,programme_access_id,source_key,basis,verb,title) VALUES(?,?,?,?,?,?,?)",
@@ -484,18 +543,71 @@ async function scopedReview(user, resolve, input = {}) {
         status: "pending",
         source_key: key,
       };
+      row.basis = basis;
       await record(ctx, row, "suggest");
+    }
+    let waiting = false;
+    if (basis.after != null) {
+      prerequisite(row.id, basis.after);
+      const [prior] = await sql(
+        tx,
+        `SELECT a.status,a.outcome FROM recommendations r LEFT JOIN approved_actions a ON r.id=a.recommendation_id WHERE r.id=? AND r.owner_id=? AND r.scope=? AND r.programme_access_id <=> ? FOR UPDATE`,
+        [basis.after, user, scope, grant],
+      );
+      if (!prior) fail();
+      waiting =
+        prior.status !== "completed" ||
+        !prior.outcome ||
+        prior.outcome.basis === "inconclusive";
+    }
+    const question = () =>
+      basis.ambiguous
+        ? "Choose the matching source before approval."
+        : clarification(row.title);
+    if (input.decision === "progress") {
+      if (
+        row.id !== input.id ||
+        row.status !== "approved" ||
+        input.revision !== row.revision ||
+        waiting
+      )
+        fail();
+      const [a] = await sql(
+        tx,
+        "SELECT id,status FROM approved_actions WHERE recommendation_id=? FOR UPDATE",
+        [row.id],
+      );
+      if (!a || ["completed", "cancelled", "blocked"].includes(a.status))
+        fail();
+      // Only a trusted resolver can attest evidence. Client claims are ignored.
+      const result = outcome(user, input.status, source.evidence);
+      await saveProgress(tx, a.id, input.status, result);
+      await update(ctx, row, {}, "progress");
+      return {
+        id: row.id,
+        revision: row.revision,
+        status: input.status,
+        outcome: result,
+      };
     }
     if (input.decision) {
       if (input.id !== row.id) fail();
       if (
         input.decision === "approve" &&
         row.status === "approved" &&
-        row.revision === input.revision + 1
+        (
+          await sql(
+            tx,
+            "SELECT id FROM approved_actions WHERE recommendation_id=? AND approved_revision=?",
+            [row.id, input.revision],
+          )
+        ).length
       )
         return { id: row.id, status: row.status, replayed: true };
       if (input.revision !== row.revision) fail();
       const next = transition(row, input, today());
+      if (next.status === "approved" && (waiting || question()))
+        fail(question() || "Complete the earlier action first.", 422);
       if (next.status === "approved")
         await write(
           tx,
@@ -510,6 +622,8 @@ async function scopedReview(user, resolve, input = {}) {
       revision: row.revision,
       status: row.status,
       reviewOn: row.review_on,
+      clarification: question(),
+      waiting,
       ...target,
     };
   });
