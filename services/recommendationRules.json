@@ -1,0 +1,92 @@
+{
+  "status": "Proposed · offline review · 29 December 2026",
+  "version": 1,
+  "routes": {
+    "Personal": "Personal workspace",
+    "Home": "Today",
+    "Programme": "Programme workspace"
+  },
+  "policies": [
+    "On upload first check readability, scope and evidence access. Extract cited observations separately from advice. Distinguish author wording, deterministic rules and HomeTruth inference. Allow zero or many suggestions. Route ambiguous matches to clarification.",
+    "Match within the authorised scope by subject, source identity and version, primary verb and intended result. Replays reuse the existing review and decision. Corroboration can add a basis. Revised or contradictory evidence supersedes stale suggestions and flags approved work for review without erasing history.",
+    "Only the authorised reviewer can approve the current version. Recheck scope, access and revision at decision time. Save approval and create or link one action atomically with an idempotent key. If another person already acted, show that result. A failure leaves the suggestion available for retry.",
+    "Edit creates a new pending revision. Defer needs a review date. Dismiss preserves the reason. Dispute sends the source claim for review. None creates work. Reopen with an explicit review. Expiry, withdrawal or lost access blocks stale approval and hides restricted content.",
+    "A task can have several supporting recommendations. A manual task needs no generated recommendation. Keep dependencies acyclic and require the predecessor result or separate consent before execution. An outcome can trigger a new review. Completion alone never approves the next step.",
+    "Use existing domain decisions for sending, spending, booking, recording payment and sharing. Retain recipient, scope, actor, version and time. No automatic disclosure or money movement. Revoking source access requires a fresh visibility check across Today, Home record and Ask.",
+    "Existing rule-generated tasks may open directly. Route new inferred suggestions through review in the proposed flow. Preserve historical task states and generation keys. Do not invent retrospective approvals."
+  ],
+  "requires": [
+    "readable",
+    "authorised",
+    "current"
+  ],
+  "decisions": {
+    "Approve": "Approved",
+    "Defer": "Deferred",
+    "Dismiss": "Dismissed",
+    "Dispute": "Disputed"
+  },
+  "guards": {
+    "comparison": {
+      "requires": "comparable",
+      "scope": "Personal"
+    },
+    "claim": {
+      "requires": "claim valid",
+      "scope": "Personal"
+    },
+    "transfer": {
+      "requires": "field accepted",
+      "scope": "Home"
+    },
+    "item": {
+      "requires": "subject matched",
+      "scope": "Home"
+    },
+    "observation": {
+      "requires": "observed",
+      "scope": "Home"
+    },
+    "transaction": {
+      "requires": "reference matched",
+      "scope": "Home"
+    },
+    "event": {
+      "requires": "source bound",
+      "scope": "Home"
+    },
+    "plan": {
+      "requires": "plan private",
+      "scope": "Home"
+    },
+    "record": {
+      "requires": "record visible",
+      "scope": "Home"
+    },
+    "disclosure": {
+      "requires": "field reviewed",
+      "scope": "Home"
+    },
+    "preference": {
+      "requires": "target authorised",
+      "scope": "Personal"
+    },
+    "aggregate": {
+      "requires": "aggregate permitted",
+      "scope": "Programme"
+    }
+  },
+  "signals": {
+    "alternatives": "Decide",
+    "missing evidence": "Request",
+    "due date unknown": "Verify",
+    "recurring care": "Schedule",
+    "cause unknown": "Investigate",
+    "payment unconfirmed": "Reconcile",
+    "unconfirmed event": "Verify",
+    "goal recorded": "Record",
+    "disclosure requested": "Share",
+    "transfer proposed": "Decide",
+    "metric changed": "Investigate"
+  }
+}

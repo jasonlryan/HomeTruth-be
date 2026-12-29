@@ -142,6 +142,19 @@ class UserDocumentController {
                     await transaction.commit();
                     storageCommitted = true;
 
+                    let review = null;
+                    if (normalizedPropertyId && userDocument.file_type === '.pdf') {
+                        try {
+                            review = await require('../services/recommendations').scan(
+                                req.user.id, normalizedPropertyId, userDocument.id
+                            );
+                        } catch {
+                            // The upload is durable. A review retry must never duplicate the document.
+                            review = { retry: true };
+                        }
+                    } else if (normalizedPropertyId) {
+                        review = { unsupported: true };
+                    }
                     // Search is optional: the owned file and requested link are already saved.
                     let vectorIds = [];
                     let indexComplete = false;
@@ -207,7 +220,7 @@ class UserDocumentController {
                         search_index_available: vectorIds.length > 0,
                         search_index_complete: indexComplete,
                         processed_at: userDocument.processed_at,
-                        property_link: propertyLink
+                        property_link: propertyLink, recommendation_review: review
                     });
 
                     results.push({

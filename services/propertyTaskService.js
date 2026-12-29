@@ -508,6 +508,21 @@ const loadTaskInputs = async (userId, propertyId, options = {}) => {
 };
 
 class PropertyTaskService {
+  static reviewAuthority(user, home, transaction) {
+    return requirePropertyPermission(user, home, CONTRIBUTOR_PERMISSION_LEVELS,
+      { transaction, lock: transaction.LOCK.UPDATE });
+  }
+
+  static async reviewInputs(user, home, transaction) {
+    const { property, currentAddress, linkedDocuments, facts } =
+      await loadTaskInputs(user, home, { transaction });
+    return [
+      ...buildMissingBaselineTasks(property, currentAddress),
+      ...buildDocumentTasks(home, linkedDocuments),
+      ...buildFactTasks(home, facts),
+    ].map(normalizeTaskProposal);
+  }
+
   static async listPropertyTasks(userId, propertyId, filters = {}, options = {}) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     await requirePropertyPermission(
@@ -543,12 +558,12 @@ class PropertyTaskService {
     return tasks.filter((task, index) => decisions[index]).map(toTaskResponse);
   }
 
-  static async createFollowUp(userId, propertyId, payload = {}) {
+  static async createFollowUp(userId, propertyId, payload = {}, outerTransaction) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     const { title, dueDate, requestId } = normalizeFollowUp(payload);
     const selection = survey.normalizeSelection(payload.passage);
 
-    return sequelize.transaction(async (transaction) => {
+    const save = async (transaction) => {
       await requirePropertyPermission(
         userId,
         normalizedPropertyId,
@@ -624,7 +639,8 @@ class PropertyTaskService {
       }, { transaction });
 
       return { task: toTaskResponse(task), created: true };
-    });
+    };
+    return outerTransaction ? save(outerTransaction) : sequelize.transaction(save);
   }
 
   static async getFollowUpPassage(userId, propertyId, taskId) {
@@ -667,30 +683,10 @@ class PropertyTaskService {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
 
     return sequelize.transaction(async (transaction) => {
-      const relationship=await requirePropertyPermission(
-        userId,
-        normalizedPropertyId,
-        CONTRIBUTOR_PERMISSION_LEVELS,
-        { transaction }
-      );
-
-      const { property, currentAddress, linkedDocuments, facts } =
-        await loadTaskInputs(userId, normalizedPropertyId, { transaction });
-
-      const proposals = [
-        ...buildMissingBaselineTasks(property, currentAddress),
-        ...buildDocumentTasks(normalizedPropertyId, linkedDocuments),
-        ...buildFactTasks(normalizedPropertyId, facts),
-      ];
-
-      const generated = [];
-      let createdCount = 0;
-      let updatedCount = 0;
-      const createdIds = new Set();
-      const updatedIds = new Set();
-
-      for (const proposal of proposals) {
-        const payload = normalizeTaskProposal(proposal);
+      const relationship = await this.reviewAuthority(userId, normalizedPropertyId, transaction);
+      const proposals = await this.reviewInputs(userId, normalizedPropertyId, transaction);
+      let reviewCount = 0;
+      for (const payload of proposals) {
         let existing = await PropertyTask.findOne({
           where: { generation_key: payload.generation_key },
           transaction,
@@ -707,49 +703,10 @@ class PropertyTaskService {
           }
         }
 
-        if (existing) {
-          if (existing.status === "open") {
-            await existing.update(
-              {
-                ...payload,
-                assigned_user_id: existing.assigned_user_id || userId,
-              },
-              { transaction }
-            );
-            updatedCount += 1;
-            updatedIds.add(existing.id);
-          }
-          generated.push(existing);
-          continue;
-        }
-
-        const task = await PropertyTask.create(
-          {
-            ...payload,
-            property_id: normalizedPropertyId,
-            assigned_user_id: userId,
-            status: "open",
-            generated_at: new Date(),
-          },
-          { transaction }
-        );
-
-        await PropertyTaskStatusEvent.create(
-          {
-            property_task_id: task.id,
-            property_id: normalizedPropertyId,
-            user_id: userId,
-            from_status: null,
-            to_status: "open",
-            reason: "generated",
-            metadata: { generationKey: payload.generation_key },
-          },
-          { transaction }
-        );
-
-        createdCount += 1;
-        createdIds.add(task.id);
-        generated.push(task);
+        if (existing) continue;
+        if (await require('./recommendations').queueRule({
+          tx: transaction, user: userId, home: normalizedPropertyId, auth: relationship
+        }, payload)) reviewCount++;
       }
 
       const openTasks = await this.listPropertyTasks(
@@ -759,36 +716,9 @@ class PropertyTaskService {
         { transaction }
       );
 
-      const access = sourceAccess(userId, normalizedPropertyId, { transaction });
-      await access.prepare(generated, "task");
-      const decisions = await Promise.all(generated.map(task => access.task(task)));
-      const visibleGenerated = generated.filter((task, index) => decisions[index]);
-      createdCount = visibleGenerated.filter(task => createdIds.has(task.id)).length;
-      updatedCount = visibleGenerated.filter(task => updatedIds.has(task.id)).length;
-
-      await recordPilotEventSilently(
-        {
-          eventName: "tasks_generated",
-          userId,
-          propertyId: normalizedPropertyId,
-          sourceType: "property_task",
-          sourceModel: "PropertyTask",
-          metadata: {
-            createdCount,
-            updatedCount,
-            proposalCount: visibleGenerated.length,
-            openTaskCount: openTasks.length,
-          },
-        },
-        { transaction }
-      );
-
-      return {
-        createdCount,
-        updatedCount,
-        proposalCount: visibleGenerated.length,
-        tasks: openTasks,
-      };
+      // A pending suggestion is neither a generated task nor a task view.
+      return { createdCount: 0, updatedCount: 0, proposalCount: proposals.length,
+        reviewCount, tasks: openTasks };
     });
   }
 
@@ -861,6 +791,7 @@ class PropertyTaskService {
         { transaction }
       );
 
+      await require('./recommendations').recordProgress(transaction, task.id, userId, nextStatus);
       const eventNameByStatus = {
         completed: "task_completed",
         dismissed: "task_dismissed",

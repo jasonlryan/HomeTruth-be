@@ -1,0 +1,125 @@
+{
+  "status": "Proposed · offline review · 29 December 2026",
+  "extends": "Manage my home 1.1 · action vocabulary only",
+  "verbs": [
+    {
+      "name": "Verify",
+      "meaning": "Confirm identity, validity or a missing detail",
+      "complete": "A source and the result of the check are recorded."
+    },
+    {
+      "name": "Investigate",
+      "meaning": "Establish what is happening",
+      "complete": "Findings and limits are recorded, including inconclusive results."
+    },
+    {
+      "name": "Request",
+      "meaning": "Seek information, a quote or assistance",
+      "complete": "A separately authorised request has a recorded dispatch result."
+    },
+    {
+      "name": "Decide",
+      "meaning": "Choose between options or terms",
+      "complete": "A decision names the exact options or terms reviewed."
+    },
+    {
+      "name": "Schedule",
+      "meaning": "Arrange a date or reminder",
+      "complete": "The agreed time or reminder is saved."
+    },
+    {
+      "name": "Perform",
+      "meaning": "Carry out approved work",
+      "complete": "The responsible party records work and any exceptions."
+    },
+    {
+      "name": "Record",
+      "meaning": "Add an observation or selected information",
+      "complete": "The authorised record retains its origin and date."
+    },
+    {
+      "name": "Reconcile",
+      "meaning": "Match evidence against an existing record",
+      "complete": "The reviewed match or discrepancy is recorded."
+    },
+    {
+      "name": "Monitor",
+      "meaning": "Check for change over time",
+      "complete": "A dated observation or missed check is recorded."
+    },
+    {
+      "name": "Share",
+      "meaning": "Disclose selected material to an audience",
+      "complete": "The exact authorised disclosure and access state are recorded."
+    }
+  ],
+  "scopes": [
+    "Personal",
+    "Home",
+    "Programme"
+  ],
+  "signals": [
+    "alternatives",
+    "cause unknown",
+    "disclosure requested",
+    "due date unknown",
+    "goal recorded",
+    "metric changed",
+    "missing evidence",
+    "payment unconfirmed",
+    "recurring care",
+    "transfer proposed",
+    "unconfirmed event"
+  ],
+  "qualifiers": [
+    "comparable",
+    "claim valid",
+    "field accepted",
+    "subject matched",
+    "observed",
+    "reference matched",
+    "source bound",
+    "plan private",
+    "record visible",
+    "field reviewed",
+    "target authorised",
+    "aggregate permitted"
+  ],
+  "reviewStates": [
+    "Pending",
+    "Approved",
+    "Deferred",
+    "Dismissed",
+    "Disputed",
+    "Superseded",
+    "Expired",
+    "Withdrawn"
+  ],
+  "actionStates": [
+    "Planned",
+    "In progress",
+    "Blocked",
+    "Completed",
+    "Cancelled"
+  ],
+  "outcomeBasis": [
+    "Reported",
+    "Observed",
+    "Verified",
+    "Inconclusive"
+  ],
+  "origins": [
+    "comparison",
+    "claim",
+    "transfer",
+    "item",
+    "observation",
+    "transaction",
+    "event",
+    "plan",
+    "record",
+    "disclosure",
+    "preference",
+    "aggregate"
+  ]
+}

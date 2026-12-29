@@ -24,4 +24,9 @@ router.get(
   PropertyTaskController.listTaskStatusEvents
 );
 
+const review = require('../Controllers/recommendationController');
+router.get('/recommendations', review('list'));
+router.post('/recommendations/:id/decision', review('decide'));
+router.post('/recommendation-sources/:id/retry', review('scan'));
+
 module.exports = router;

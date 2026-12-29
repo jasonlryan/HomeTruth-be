@@ -10,11 +10,11 @@ const { spawn } = require("node:child_process");
 const { randomUUID, randomBytes } = require("node:crypto");
 if (
   process.env.DB_HOST !== "127.0.0.1" ||
-  !/^kan63_[a-z0-9_]+$/.test(process.env.DB_NAME || "") ||
+  !/^kan6[34]_[a-z0-9_]+$/.test(process.env.DB_NAME || "") ||
   !process.env.DB_PORT ||
   !process.env.DB_USER
 )
-  throw Error("Explicit isolated localhost kan63_* schema required");
+  throw Error("Explicit isolated localhost kan63_* or kan64_* schema required");
 const root = path.resolve(__dirname, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kan63-http-"));
 console.log(tmp);
@@ -146,10 +146,11 @@ let child, db, log;
       },
     };
   }
-  const observation = await source("survey", null, "2026-04-14");
+  const reviewMode = process.env.DB_NAME.startsWith("kan64_");
+  let observation, taskRow;
   let spawnError;
   log = fs.openSync(path.join(tmp, "api.log"), "w");
-  child = spawn(process.execPath, ["server.js"], {
+  child = spawn(process.execPath, reviewMode ? ["-r","./scripts/review-fixture.cjs","server.js"] : ["server.js"], {
     cwd: root,
     env: process.env,
     stdio: ["ignore", log, log],
@@ -213,14 +214,19 @@ let child, db, log;
     (await call("/concerns", "POST", { title: "No auth" }, null)).status,
     401,
   );
+  if (reviewMode) {
+    ({observation, taskRow} = await require("./rehearse-review")({port, token, otherToken, call, models, home, user, survey}));
+  } else {
+  observation = await source("survey", null, "2026-04-14");
   const task = await call("/tasks", "POST", {
     title: "Arrange inspection",
     requestId: randomUUID(),
     passage: observation.selection,
   });
   assert.equal(task.status, 201, JSON.stringify(task.body));
-  const taskRow = await models.PropertyTask.findByPk(task.body.data.id);
+  taskRow = await models.PropertyTask.findByPk(task.body.data.id);
   observation.passage.sourceId = taskRow.source_id;
+  }
   const anchor = review(observation, "observation", randomUUID(), {
     title: "Rear gutter staining",
   });
