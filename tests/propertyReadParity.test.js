@@ -26,7 +26,7 @@ function fixture() {
     HomeItem: [], HomeItemEvidence: [],
   };
   const inKey = Symbol('in');
-  const calls = [];
+  const calls = [], queued = [];
   const match = (row, where) => Object.entries(where).every(([key, value]) =>
     Array.isArray(value) ? value.includes(row[key]) : value && typeof value === 'object' ? value[inKey].includes(row[key]) : row[key] === value);
   const models = Object.fromEntries(Object.keys(rows).map(name => [name, {
@@ -41,6 +41,7 @@ function fixture() {
     if (cache[name]) return cache[name];
     const module = {exports: {}};
     vm.runInNewContext(`(function(require,module,exports){${fs.readFileSync(path.join(__dirname, '../services', name + '.js'), 'utf8')}\n})`, { console, Date })(dep => {
+      if (dep === './recommendations') return {queueRule:async (_, payload)=>queued.push(payload)};
       if (dep === '../models') return models;
       if (dep === '../models/homeHandover')return {LegacyAccess:models.LegacyAccess,Audience:models.Audience};
       if (dep === '../models/homeItem') return models.HomeItem;
@@ -53,7 +54,7 @@ function fixture() {
     }, module, module.exports);
     return cache[name] = module.exports;
   }
-  return {rows, models, calls, facts: load('propertyFactService'), tasks: load('propertyTaskService'), documents: load('propertyDocumentService'), records: load('propertyRecordService'), policy: load('propertyContextSourceAccess')};
+  return {rows, models, calls, queued, facts: load('propertyFactService'), tasks: load('propertyTaskService'), documents: load('propertyDocumentService'), records: load('propertyRecordService'), policy: load('propertyContextSourceAccess')};
 }
 
 test('flat and grouped facts, task projection, document metadata and history share private source policy', async () => {
@@ -171,6 +172,8 @@ test('dependent task generation never persists or refreshes inaccessible and unk
   f.rows.PropertyTask[0].generation_key='property:10:fact:50:known_issue_follow_up';
   f.rows.PropertyTask[0].update=async()=>assert.fail('private action refreshed by co-owner');
   await f.tasks.generateTasksForProperty(8,10);
+  assert.ok(f.queued.length);
+  assert.equal(f.queued.some(p=>[50,52].includes(p.source_id)),false);
   assert.equal(f.rows.PropertyTask.some(row=>row.id!==60&&[50,52].includes(row.source_id)),false);
   assert.equal(f.rows.PropertyTaskStatusEvent.some(row=>row.metadata?.generationKey?.includes('fact:50')||row.metadata?.generationKey?.includes('fact:52')),false);
 });
