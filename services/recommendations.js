@@ -273,7 +273,11 @@ async function dependency(ctx, row) {
   if (after == null) return null;
   prerequisite(row.id, after);
   const [parent] = await rows(ctx, after);
-  if (!parent || !(await validate(ctx, parent)))
+  if (
+    !parent ||
+    !["approved", "pending", "deferred"].includes(parent.status) ||
+    !(await validate(ctx, parent))
+  )
     return "The earlier evidence is unavailable. Review the dependency.";
   if (
     parent.status !== "approved" ||
@@ -458,7 +462,7 @@ async function saveProgress(tx, id, status, result) {
   await write(
     tx,
     `UPDATE approved_actions SET status=?,outcome=JSON_SET(CAST(? AS JSON),'$.history',
-     JSON_ARRAY_APPEND(COALESCE(JSON_EXTRACT(outcome,'$.history'),JSON_ARRAY()),'$',CAST(? AS JSON))) WHERE id=?`,
+     JSON_ARRAY_APPEND(COALESCE(JSON_EXTRACT(outcome,'$.history'),IF(outcome IS NULL,JSON_ARRAY(),JSON_ARRAY(outcome))),'$',CAST(? AS JSON))) WHERE id=?`,
     [status, JSON.stringify(result), JSON.stringify(result), id],
   );
 }
@@ -557,7 +561,9 @@ async function scopedReview(user, resolve, input = {}) {
         prior.outcome.basis === "inconclusive";
     }
     const question = () =>
-      clarification(row.title, basis.ambiguous && row.title === source.title);
+      basis.ambiguous
+        ? "Choose the matching source before approval."
+        : clarification(row.title);
     if (input.decision === "progress") {
       if (
         row.id !== input.id ||

@@ -145,6 +145,21 @@ module.exports = async ({
   });
   const scoped = (resolve, input) =>
     reviewService.scopedReview(user.id, resolve, input);
+  const uncertain = async (actor) => ({
+    ...(await decisionSource(actor)),
+    ambiguous: true,
+  });
+  const candidate = await scoped(uncertain);
+  await scoped(uncertain, {
+    id: candidate.id,
+    decision: "edit",
+    revision: 1,
+    title: "Check one listing",
+  });
+  await assert.rejects(
+    scoped(uncertain, { id: candidate.id, decision: "approve", revision: 2 }),
+    /matching source/,
+  );
   const child = await scoped(follow);
   assert(child.clarification && child.waiting);
   const edited = await scoped(follow, {
@@ -271,6 +286,28 @@ module.exports = async ({
   );
   assert.equal(outcomes[0].status, "completed");
   assert.equal(outcomes[0].outcome.basis, "reported");
+  const db = require("../config/database");
+  const opts = { replacements: [saved.body.data.taskId] };
+  await db.query(
+    "UPDATE approved_actions SET outcome=JSON_REMOVE(outcome,'$.history') WHERE task_id=?",
+    opts,
+  );
+  assert.equal(
+    (
+      await call("/tasks/" + saved.body.data.taskId, "PATCH", {
+        status: "open",
+      })
+    ).status,
+    200,
+  );
+  const [reopened] = await db.query(
+    "SELECT outcome FROM approved_actions WHERE task_id=?",
+    opts,
+  );
+  assert.deepEqual(
+    reopened[0].outcome.history.map((e) => e.taskStatus),
+    ["completed", "open"],
+  );
   console.log(
     "PASS rollback and retry, personal isolation, non-document rule approval and reported outcome",
   );
