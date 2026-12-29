@@ -55,3 +55,43 @@ test("defer, edit and dispute require valid input and never authorise work", () 
     transition({ status: "disputed" }, { decision: "approve" }),
   );
 });
+
+const {
+  clarification,
+  prerequisite,
+  outcome,
+} = require("../services/reviewConstraints");
+test("ambiguous subjects cannot be silently selected", () => {
+  for (const title of [
+    "Inspect it.",
+    "Check boiler A or B.",
+    "Inspect either valve.",
+    "Check the pipe?",
+  ])
+    assert(clarification(title));
+  assert.equal(clarification("Check the orange pipe."), null);
+  assert(clarification("Check the pipe.", true));
+});
+test("every dependency strictly decreases and cannot cycle", () => {
+  for (const id of [3, 4, 0, 1.2, "1", null])
+    assert.throws(() => prerequisite(3, id));
+  prerequisite(3, 2);
+  prerequisite(2, 1);
+});
+test("claims require supporting proof or explicit uncertainty", () => {
+  for (const basis of ["observed", "verified", "inconclusive", "other"])
+    assert.throws(() => outcome(1, "completed", { basis }));
+  for (const basis of ["verified", "observed"])
+    assert.equal(
+      outcome(1, "completed", { basis, proof: "test:42" }).basis,
+      basis,
+    );
+  assert.equal(
+    outcome(2, "completed", {
+      basis: "inconclusive",
+      uncertainty: "not accessible",
+    }).actor,
+    2,
+  );
+  assert(outcome(2, "cancelled").uncertainty);
+});
