@@ -252,6 +252,7 @@ module.exports = function propertyContextSourceAccess(
 
   async function task(record) {
     if (record.property_id !== propertyId) return false;
+    if(record.source_model==="Recommendation")return require("./actionReview").visibleTask(userId,propertyId,record,options.transaction);
     if (!(await household.shared(record, "PropertyTask"))) return false;
     const model = taskModel(record);
     if (!model)

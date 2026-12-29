@@ -550,8 +550,9 @@ class HomeHandoverService {
       },
     );
   }
-  static async read(u, p, offerId) {
-    return db.transaction(async (t) => {
+  static async read(u, p, offerId, transaction) {
+    const run = transaction ? fn=>fn(transaction) : fn=>db.transaction(fn);
+    return run(async (t) => {
       const r = await relation(u, p, t);
       const offer = await Offer.findOne({
         where: {

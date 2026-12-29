@@ -204,7 +204,7 @@ async function queueRule(ctx, payload) {
 async function validate(ctx, row) {
   const { user, home, tx, opts } = ctx,
     b = row.basis;
-  if (b.version !== version) return false;
+  if (b.kind==="adapter" || b.version !== version) return false;
   if (b.kind === "rule") {
     const inputs = (ctx.inputs ??= await Tasks().reviewInputs(user, home, tx));
     return inputs.some(
@@ -293,6 +293,7 @@ async function list(user, home) {
     const ctx = await context(user, home, tx),
       out = [];
     for (const row of await rows(ctx)) {
+      if(row.basis.kind==="adapter") continue;
       if (["superseded", "withdrawn", "expired"].includes(row.status)) continue;
       if (row.status === "approved") {
         if (row.progress === "blocked")
@@ -629,3 +630,4 @@ async function scopedReview(user, resolve, input = {}) {
   });
 }
 module.exports.scopedReview = scopedReview;
+module.exports.ledger = {record,update,write};

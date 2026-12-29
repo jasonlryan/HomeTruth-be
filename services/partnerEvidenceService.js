@@ -79,7 +79,7 @@ class PartnerEvidenceService {
         : {}),
     };
   }
-  static async report(userId, programmeId, input = {}, exporting = false) {
+  static async report(userId, programmeId, input = {}, exporting = false, resolvingReview = false) {
     const capability = exporting ? "report:export" : "report:view";
     const access = await Access.authorize(userId, programmeId, capability);
     let filters;
@@ -456,7 +456,7 @@ class PartnerEvidenceService {
       throw new Access.Error("Aggregate reporting is unavailable", 403);
     if (!enabled(programmeId))
       throw new Access.Error("Programme reporting is unavailable", 403);
-    await audit(
+    if(!resolvingReview) await audit(
       access,
       userId,
       exporting ? "report_exported" : "report_viewed",

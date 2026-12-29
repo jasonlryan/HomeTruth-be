@@ -83,6 +83,7 @@ app.use("/api/privacy-settings", privacySettings);
 app.use("/api/documents", documentRoutes);
 app.use("/api/user-documents", userDocumentRoutes);
 app.use("/api/waitlist", waitlistRoute);
+app.use('/api/action-review',require('./routes/actionReview'));
 app.use('/api/property-records', propertyRecordRoutes);
 app.use('/api/partner-onboarding', partnerOnboardingRoutes);
 app.use('/api/pilot', pilotFeedbackRoutes);

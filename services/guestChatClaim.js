@@ -17,6 +17,7 @@ module.exports = async function claimGuestChat({db, ChatHistory, GuestChatSessio
     }
     const conversationId = `guest_${randomUUID()}`;
     const rows = await GuestChatSession.findAll({where: {session_id: sessionId}, order: [['createdAt', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE});
+    if(rows.length && rows.every(row=>row.createdAt && Date.now()-new Date(row.createdAt).getTime()>86400000)) throw failure(410,'Guest session expired');
     if (!rows.length) throw failure(404, 'Guest session not found');
     // Historical IDs are ambiguous without a receipt. Never call an ordinary or
     // partially copied transcript a successful guest-origin claim.

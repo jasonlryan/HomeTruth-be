@@ -41,7 +41,7 @@ function fixture() {
   const access = load('services/propertyContextSourceAccess.js', { '../models': models, '../models/homeHandover':{LegacyAccess:models.LegacyAccess,Audience:models.Audience}, sequelize: { Op: { in: inKey } } });
   const service = load('services/unifiedRetrievalService.js', {
     '../models': models, sequelize: { Op: { in: inKey } },
-    './propertyContextSourceAccess': access,
+    './propertyContextSourceAccess': access, './actionReview': {communication:async()=>null},
     './openaiEmbeddingService': { generateEmbedding: async () => [1] },
     './userDocumentVectorService': {}, './vectorStore': {},
   });
