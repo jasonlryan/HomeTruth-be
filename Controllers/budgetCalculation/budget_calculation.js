@@ -30,6 +30,16 @@ const createBudgetSummary = (budgetCalculation) => {
   return summary;
 };
 
+// Older conversations wrap the transcript in messages or history. Keep the
+// envelope and any other metadata intact when appending a new turn.
+function transcript(raw) {
+  const data = JSON.parse(raw || '[]');
+  if (Array.isArray(data)) return { messages: data, encode: messages => JSON.stringify(messages) };
+  const key = ['messages', 'history'].find(name => Array.isArray(data?.[name]));
+  if (!key) throw new Error('Unrecognised budget history');
+  return { messages: data[key], encode: messages => JSON.stringify({ ...data, [key]: messages }) };
+}
+
 const aiChatBudgetController = {
   
   // Start a new AI chat session and create budget calculation record
@@ -44,18 +54,7 @@ async startAIBudgetChat(req, res) {
     const budgetCalculation = await BudgetCalculation.create({
       user_id,
       name: `Budget Chat ${new Date().toLocaleDateString()}`,
-      location: null,
-      household_income: null,
-      other_income: null,
-      credit_score_range: null,
-      down_payment: null,
-      monthly_debt_payments: null,
-      max_housing_payment: null,
-      loan_term_years: null,
-      property_tax_rate: null,
-      insurance_cost: null,
-      hoa_fees: null,
-      expected_income_changes: null,
+      ...Object.fromEntries(questionOrder.map(({ field }) => [field, null])),
       estimated_monthly_payment_range: null,
       conversation_history: JSON.stringify([aiChatSystemMessage])
     });
@@ -125,29 +124,11 @@ async continueAIBudgetChat(req, res) {
       });
     }
 
-    // Fetch calculation without history (for speed)
-    let budgetCalculation = await BudgetCalculation.findOne({
-      where: { id: budgetCalculationId, user_id },
-      attributes: { exclude: ['conversation_history'] }
-    });
-
+    const budgetCalculation = await BudgetCalculation.findOne({ where: { id: budgetCalculationId, user_id } });
     if (!budgetCalculation) {
       return res.status(404).json({ success: false, message: 'Budget calculation not found' });
     }
-
-    // Fetch conversation history separately
-    const budgetWithHistory = await BudgetCalculation.findOne({
-      where: { id: budgetCalculationId, user_id },
-      attributes: ['conversation_history']
-    });
-
-    let messageHistory = [];
-    try {
-      messageHistory = JSON.parse(budgetWithHistory?.conversation_history || '[]');
-    } catch (error) {
-      console.error('Error parsing conversation history:', error);
-      messageHistory = [aiChatSystemMessage];
-    }
+    const { messages: messageHistory, encode } = transcript(budgetCalculation.conversation_history);
 
     // Determine current question expected BEFORE updating
     const currentQuestionBeforeUpdate = progress(budgetCalculation).remainingQuestions[0];
@@ -164,7 +145,7 @@ async continueAIBudgetChat(req, res) {
 
     await budgetCalculation.update({
       ...extractedData,
-      conversation_history: JSON.stringify(updatedHistory)
+      conversation_history: encode(updatedHistory)
     });
 
     // Reload fresh record (including conversation_history) to compute progress
@@ -194,7 +175,7 @@ async continueAIBudgetChat(req, res) {
         { role: 'assistant', content: assistantReply }
       ];
 
-      await freshBudget.update({ conversation_history: JSON.stringify(finalHistory) });
+      await freshBudget.update({ conversation_history: encode(finalHistory) });
 
       const budgetSummary = createBudgetSummary(freshBudget);
 
@@ -278,7 +259,7 @@ User's latest message: "${userMessage}"
       { role: 'assistant', content: assistantReply }
     ];
 
-    await freshBudget.update({ conversation_history: JSON.stringify(finalHistory) });
+    await freshBudget.update({ conversation_history: encode(finalHistory) });
 
     const budgetSummary = createBudgetSummary(freshBudget);
 
@@ -690,50 +671,18 @@ async generateEstimateFromChat(req, res) {
       
       if (budgetCalculation.conversation_history) {
         try {
-          const conversationData = JSON.parse(budgetCalculation.conversation_history);
-          
-          // Helper function to get question text from field name
-          const getQuestionFromField = (fieldName) => {
-            const questionObj = questionOrder.find(q => q.field === fieldName);
-            return questionObj ? questionObj.question : null;
-          };
-          
-          // If conversation_history is an array of messages (your current format)
-          const isInitialSystemPrompt = (msg) => {
-            return msg.role === 'system' && typeof msg.content === 'string' &&
-              msg.content.includes('You are a Home Affordability Budget Assistant') &&
-              msg.content.includes('Your goal is to collect the following 12 pieces of information');
-          };
-          
-          if (Array.isArray(conversationData)) {
-            chatHistory = conversationData
-              .filter(msg => !isInitialSystemPrompt(msg))
-              .map(msg => ({
+          const { messages } = transcript(budgetCalculation.conversation_history);
+          chatHistory = messages
+            .filter(msg => msg.role !== 'system')
+            .map(msg => {
+              const fieldName = msg.fieldName || msg.field_name || msg.field || null;
+              return {
                 role: msg.role,
-                content: msg.content,
-                fieldName: msg.fieldName || msg.field_name || msg.field || null,
-                question: msg.fieldName ? getQuestionFromField(msg.fieldName) : null
-              }));
-          } else if (conversationData.messages && Array.isArray(conversationData.messages)) {
-            chatHistory = conversationData.messages
-              .filter(msg => !isInitialSystemPrompt(msg))
-              .map(msg => ({
-                role: msg.role,
-                content: msg.content || msg.message,
-                fieldName: msg.fieldName || msg.field_name || msg.field || null,
-                question: msg.fieldName ? getQuestionFromField(msg.fieldName) : null
-              }));
-          } else if (conversationData.history && Array.isArray(conversationData.history)) {
-            chatHistory = conversationData.history
-              .filter(msg => !isInitialSystemPrompt(msg))
-              .map(msg => ({
-                role: msg.role,
-                content: msg.content,
-                fieldName: msg.fieldName || msg.field_name || msg.field || null,
-                question: msg.fieldName ? getQuestionFromField(msg.fieldName) : null
-              }));
-          }
-          
+                content: msg.content ?? msg.message,
+                fieldName,
+                question: byField.get(fieldName)?.question ?? null,
+              };
+            });
         } catch (parseError) {
           console.error('Error parsing conversation history:', parseError);
           chatHistory = [];
@@ -799,7 +748,7 @@ async getAllBudgetCalculations(req, res) {
 async markAsSaved(req, res) {
   try {
     const user_id = req.user?.id;
-    const { budgetCalculationId,name } = req.params;
+    const { budgetCalculationId, name } = req.params;
     if (!user_id) return res.status(401).json({ success: false, message: 'Unauthorized' });
     const data = await quota.saveBudget(user_id, budgetCalculationId, name);
     return res.status(200).json({ success: true, message: 'Budget calculation marked as saved', data });

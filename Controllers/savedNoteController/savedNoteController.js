@@ -69,7 +69,7 @@ const savedNoteController = {
                 order: [['createdAt', 'DESC']],
                 limit: parseInt(limit),
                 offset: parseInt(offset),
-                attributes: ['id', 'title', 'user_message', 'assistant_reply', 'createdAt']
+                attributes: ['id', 'title', 'user_message', 'assistant_reply', 'chat_history_id', 'createdAt']
             });
 
             res.status(200).json({
@@ -240,14 +240,14 @@ const savedNoteController = {
             }
 
             // Fetch saved notes
-            const { count: notesCount, rows: savedNotes } = await SavedNote.findAndCountAll({
+            const savedNotes = await SavedNote.findAll({
                 where: notesWhereClause,
                 order: [['createdAt', 'DESC']],
                 attributes: ['id', 'title', 'user_message', 'assistant_reply', 'createdAt', 'updatedAt']
             });
 
             // Fetch saved budget calculations
-            const { count: budgetCount, rows: savedBudgets } = await BudgetCalculation.findAndCountAll({
+            const savedBudgets = await BudgetCalculation.findAll({
                 where: budgetWhereClause,
                 order: [['createdAt', 'DESC']],
                 attributes: {
@@ -299,8 +299,8 @@ const savedNoteController = {
                         totalPages: Math.ceil(totalItems / limit),
                         totalItems: totalItems,
                         itemsPerPage: parseInt(limit),
-                        savedNotesCount: notesCount,
-                        savedBudgetCalculationsCount: budgetCount,
+                        savedNotesCount: savedNotes.length,
+                        savedBudgetCalculationsCount: savedBudgets.length,
                         totalSavedItems: used,
                         savedItemLimit
                     }

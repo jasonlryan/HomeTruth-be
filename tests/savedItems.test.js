@@ -60,7 +60,7 @@ test('authenticated note and budget routes share the final slot', { skip: !proce
       user_id, userMessage: 'Question ' + n, assistantReply: 'Answer',
     })));
     const budgets = await BudgetCalculation.bulkCreate([true, true, false].map(is_saved => ({
-      user_id, is_saved, conversation_history: '[]',
+      user_id, is_saved, conversation_history: JSON.stringify({ messages: [{ role: 'assistant', message: 'Earlier reply' }] }),
     })));
     const note = i => request('POST', '/notes', { chat_history_id: chats[i].id, title: 'Note ' + i });
     const first = await note(0);
@@ -72,6 +72,15 @@ test('authenticated note and budget routes share the final slot', { skip: !proce
 
   const users = await Promise.all([fixture(), fixture()]);
   assert.equal((await users[0].request('PATCH', '/budget/' + users[1].id + '/save/Other')).status, 404);
+  // Force a failure after INSERT to prove the transaction actually rolls back.
+  SavedNote.addHook('afterCreate', 'fixtureFailure', () => { throw new Error('fixture failure'); });
+  try {
+    const failed = await users[0].note(3);
+    assert.equal(failed.status, 500);
+    assert.equal((await users[0].request('GET', '/notes/all-saved-items')).data.pagination.totalSavedItems, 4);
+  } finally {
+    SavedNote.removeHook('afterCreate', 'fixtureFailure');
+  }
   await Promise.all(users.map(async ({ request, note, id, saved, first }) => {
     const race = await Promise.all([note(2), request('PATCH', '/budget/' + id + '/save/Estimate')]);
     assert.equal(race.filter(r => r.success).length, 1);
@@ -98,9 +107,13 @@ test('authenticated note and budget routes share the final slot', { skip: !proce
     assert.equal((await update({ other_income: '' })).data.completionPercentage, 25);
     const cleared = await status();
     assert.ok(cleared.missingFields.includes('other_income'));
-    assert.equal(cleared.budgetCalculation.conversation_history, '[]');
+    assert.equal(cleared.chatHistory[0].content, 'Earlier reply');
+    assert.equal(cleared.budgetCalculation.conversation_history, reopened.budgetCalculation.conversation_history);
     const retry = await request('POST', '/budget/continue-ai-chat', { budgetCalculationId: saved, userMessage: 'unknown' });
     assert.equal(retry.data.questionProgress.percentage, cleared.completionPercentage);
+    const history = JSON.parse((await status()).budgetCalculation.conversation_history);
+    assert.equal(history.messages[0].message, 'Earlier reply');
+    assert.equal(history.messages.length, 3);
     assert.ok(retry.data.validationErrors[cleared.missingFields[0]]);
   }));
 });
