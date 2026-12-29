@@ -749,6 +749,7 @@ class PropertyTaskService {
         throw new PropertyTaskError("Property task not found", 404);
       }
 
+      if(task.source_model==="Recommendation")throw new PropertyTaskError("Record the result in the home suggestion.",409);
       const canUpdate =
         task.assigned_user_id === userId ||
         CONTRIBUTOR_PERMISSION_LEVELS.has(relationship.permission_level);

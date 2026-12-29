@@ -296,6 +296,8 @@ class UnifiedRetrievalService {
       });
     }
 
+    const style=relationship?.access_revision && await require("./actionReview").communication(userId,propertyId,relationship);
+    if(style)lines.push("Requested answer style for this home: "+style);
     if (tasks.length) {
       lines.push("Open property actions:");
       tasks.forEach((task) => {

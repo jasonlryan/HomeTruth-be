@@ -148,6 +148,9 @@ let child, db, log;
   }
   const reviewMode = process.env.DB_NAME.startsWith("kan64_");
   let observation, taskRow;
+  const journeys = process.argv.includes("--journeys");
+  const programme = journeys && await require("./journey-programme")(db);
+  if(journeys)process.env.PARTNER_EVIDENCE_APPROVED_PROGRAMME_IDS=String(programme.programmeId);
   let spawnError;
   log = fs.openSync(path.join(tmp, "api.log"), "w");
   child = spawn(process.execPath, reviewMode ? ["-r","./scripts/review-fixture.cjs","server.js"] : ["server.js"], {
@@ -214,6 +217,7 @@ let child, db, log;
     (await call("/concerns", "POST", { title: "No auth" }, null)).status,
     401,
   );
+  if(journeys)return require("./rehearse-journeys")({db,models,home,user,other,port,token,otherToken,programme,sign:id=>jwt.sign({id},secret),call,source,review});
   if (reviewMode) {
     ({observation, taskRow} = await require("./rehearse-review")({port, token, otherToken, call, models, home, user, survey}));
   } else {
