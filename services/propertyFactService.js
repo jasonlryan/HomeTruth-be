@@ -1,6 +1,6 @@
+const propertyAccess = require("./propertyAccess");
 const sourceAccess = require("./propertyContextSourceAccess");
 const factOrigin = require("./propertyFactOrigin");
-const hasCurrentReadPermission = require("./propertyReadPermission");
 const sequelize = require("../config/database");
 const { Op } = require("sequelize");
 const {
@@ -83,36 +83,11 @@ const normalizeConfidence = (value) => {
   return confidence;
 };
 
-const getActiveRelationship = async (userId, propertyId, options = {}) =>
-  PropertyPerson.findOne({
-    where: {
-      property_id: propertyId,
-      user_id: userId,
-      relationship_status: "active",
-    },
-    transaction: options.transaction,
-  });
-
-const requirePropertyPermission = async (
-  userId,
-  propertyId,
-  allowedPermissionLevels,
-  options = {}
-) => {
-  const relationship = await getActiveRelationship(userId, propertyId, options);
-  if (!hasCurrentReadPermission(relationship)) {
-    throw new PropertyFactError("Property record not found", 404);
-  }
-
-  if (!allowedPermissionLevels.has(relationship.permission_level)) {
-    throw new PropertyFactError(
-      "You do not have permission to manage facts for this property",
-      403
-    );
-  }
-
-  return relationship;
-};
+const requirePropertyPermission = propertyAccess(
+  PropertyPerson,
+  PropertyFactError,
+  "You do not have permission to manage facts for this property"
+);
 
 const normalizeFactKey = (payload = {}) => {
   const factNamespace = payload.factNamespace || payload.fact_namespace;
@@ -330,7 +305,12 @@ class PropertyFactService {
   static async listCurrentFactsForProperty(propertyId, options = {}) {
     const userId = options.userId;
     if (!userId) throw new PropertyFactError("Property record not found", 404);
-    await requirePropertyPermission(userId, toIntegerId(propertyId, "propertyId"), READ_PERMISSION_LEVELS, options);
+    await requirePropertyPermission({
+      userId,
+      propertyId: toIntegerId(propertyId, "propertyId"),
+      allowedLevels: READ_PERMISSION_LEVELS,
+      transaction: options.transaction,
+    });
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     const facts = await PropertyFact.findAll({
       where: {
@@ -367,12 +347,12 @@ class PropertyFactService {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     const evidencePayload = normalizeEvidencePayload(payload);
 
-    await requirePropertyPermission(
+    await requirePropertyPermission({
       userId,
-      normalizedPropertyId,
-      CONTRIBUTOR_PERMISSION_LEVELS,
-      options
-    );
+      propertyId: normalizedPropertyId,
+      allowedLevels: CONTRIBUTOR_PERMISSION_LEVELS,
+      transaction: options.transaction,
+    });
 
     let userDocumentId = evidencePayload.user_document_id;
     let propertyDocumentId = evidencePayload.property_document_id;
@@ -441,12 +421,12 @@ class PropertyFactService {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
 
     return sequelize.transaction(async (transaction) => {
-      await requirePropertyPermission(
+      await requirePropertyPermission({
         userId,
-        normalizedPropertyId,
-        CONTRIBUTOR_PERMISSION_LEVELS,
-        { transaction }
-      );
+        propertyId: normalizedPropertyId,
+        allowedLevels: CONTRIBUTOR_PERMISSION_LEVELS,
+        transaction,
+      });
 
       const factPayload = normalizeFactPayload(payload);
       let evidenceSourceId =

@@ -9,7 +9,7 @@ function load(relative, dependencies) {
   const filename = path.join(__dirname, '..', relative);
   const module = { exports: {} };
   vm.runInNewContext('(function(require,module,exports,__dirname){' + fs.readFileSync(filename, 'utf8') + '\n})', { console: { log() {}, error() {} } }, { filename })(
-    name => name in dependencies ? dependencies[name] : name === "./propertyReadPermission" ? require("../services/propertyReadPermission") : require(name), module, module.exports, path.dirname(filename));
+    name => name in dependencies ? dependencies[name] : ["./propertyAccess", "./propertyReadPermission"].includes(name) ? require("../services/" + name.slice(2)) : require(name), module, module.exports, path.dirname(filename));
   return module.exports;
 }
 function fixture(options = {}) {
@@ -47,10 +47,9 @@ function fixture(options = {}) {
       } }
     }, './pilotAnalyticsService': { recordEventSilently: async () => null }
   });
-  const multer = () => ({}); multer.diskStorage = () => ({});
   const { UserDocumentController } = load('Controllers/userDocumentController.js', {
     fs: { existsSync: name => files.has(name), unlinkSync: name => { if (options.fileCleanupFails) throw Error('Cannot remove file'); files.delete(name); } },
-    multer, '../models': { UserDocument: Document }, '../config/database': db,
+    '../models': { UserDocument: Document }, '../config/database': db,
     '../services/propertyDocumentService': link,
     '../services/userDocumentAnalysisService': { analyzeDocument: async () => ({ doc_type: 'other' }) },
     '../utils/documentProcessor': { processFile: async (file) => {

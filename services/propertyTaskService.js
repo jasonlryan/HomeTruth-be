@@ -1,5 +1,5 @@
+const propertyAccess = require("./propertyAccess");
 const sourceAccess = require("./propertyContextSourceAccess");
-const hasCurrentReadPermission = require("./propertyReadPermission");
 const { Op } = require("sequelize");
 const sequelize = require("../config/database");
 const {
@@ -78,37 +78,11 @@ const extractDateValue = (value) => {
   );
 };
 
-const getActiveRelationship = async (userId, propertyId, options = {}) =>
-  PropertyPerson.findOne({
-    where: {
-      property_id: propertyId,
-      user_id: userId,
-      relationship_status: "active",
-    },
-    transaction: options.transaction,
-    lock: options.lock,
-  });
-
-const requirePropertyPermission = async (
-  userId,
-  propertyId,
-  allowedPermissionLevels,
-  options = {}
-) => {
-  const relationship = await getActiveRelationship(userId, propertyId, options);
-  if (!hasCurrentReadPermission(relationship)) {
-    throw new PropertyTaskError("Property record not found", 404);
-  }
-
-  if (!allowedPermissionLevels.has(relationship.permission_level)) {
-    throw new PropertyTaskError(
-      "You do not have permission to manage tasks for this property",
-      403
-    );
-  }
-
-  return relationship;
-};
+const requirePropertyPermission = propertyAccess(
+  PropertyPerson,
+  PropertyTaskError,
+  "You do not have permission to manage tasks for this property"
+);
 
 const normalizeStatus = (value) => {
   const status = value || "open";
@@ -500,8 +474,13 @@ const loadTaskInputs = async (userId, propertyId, options = {}) => {
 
 class PropertyTaskService {
   static reviewAuthority(user, home, transaction) {
-    return requirePropertyPermission(user, home, CONTRIBUTOR_PERMISSION_LEVELS,
-      { transaction, lock: transaction.LOCK.UPDATE });
+    return requirePropertyPermission({
+      userId: user,
+      propertyId: home,
+      allowedLevels: CONTRIBUTOR_PERMISSION_LEVELS,
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
   }
 
   static async reviewInputs(user, home, transaction) {
@@ -516,12 +495,13 @@ class PropertyTaskService {
 
   static async listPropertyTasks(userId, propertyId, filters = {}, options = {}) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
-    await requirePropertyPermission(
+    await requirePropertyPermission({
       userId,
-      normalizedPropertyId,
-      READ_PERMISSION_LEVELS,
-      options
-    );
+      propertyId: normalizedPropertyId,
+      allowedLevels: READ_PERMISSION_LEVELS,
+      transaction: options.transaction,
+      lock: options.lock,
+    });
 
     const where = { property_id: normalizedPropertyId };
     if (filters.status && filters.status !== "all") {
@@ -555,12 +535,13 @@ class PropertyTaskService {
     const selection = survey.normalizeSelection(payload.passage);
 
     const save = async (transaction) => {
-      await requirePropertyPermission(
+      await requirePropertyPermission({
         userId,
-        normalizedPropertyId,
-        CONTRIBUTOR_PERMISSION_LEVELS,
-        { transaction, lock: transaction.LOCK.UPDATE }
-      );
+        propertyId: normalizedPropertyId,
+        allowedLevels: CONTRIBUTOR_PERMISSION_LEVELS,
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
 
       let verifiedPage = null;
       if (selection?.propertyDocumentId) {
@@ -636,7 +617,11 @@ class PropertyTaskService {
 
   static async getFollowUpPassage(userId, propertyId, taskId) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
-    await requirePropertyPermission(userId, normalizedPropertyId, READ_PERMISSION_LEVELS);
+    await requirePropertyPermission({
+      userId,
+      propertyId: normalizedPropertyId,
+      allowedLevels: READ_PERMISSION_LEVELS,
+    });
     const task = await PropertyTask.findOne({
       where: {
         id: toIntegerId(taskId, "taskId"),
@@ -659,7 +644,11 @@ class PropertyTaskService {
 
     const page = await survey.getPage(userId, source.user_document_id, source.page_number);
     const available = source.locator && survey.selectionMatchesPage(page, source.locator);
-    await requirePropertyPermission(userId, normalizedPropertyId, READ_PERMISSION_LEVELS);
+    await requirePropertyPermission({
+      userId,
+      propertyId: normalizedPropertyId,
+      allowedLevels: READ_PERMISSION_LEVELS,
+    });
     const freshLink = await survey.findActiveLink(normalizedPropertyId, source.user_document_id);
     if (!freshLink || freshLink.id !== source.property_document_id) throw new PropertyTaskError("Saved passage unavailable.", 404);
     return {
@@ -719,12 +708,12 @@ class PropertyTaskService {
     const nextStatus = normalizeStatus(payload.status);
 
     return sequelize.transaction(async (transaction) => {
-      const relationship = await requirePropertyPermission(
+      const relationship = await requirePropertyPermission({
         userId,
-        normalizedPropertyId,
-        READ_PERMISSION_LEVELS,
-        { transaction }
-      );
+        propertyId: normalizedPropertyId,
+        allowedLevels: READ_PERMISSION_LEVELS,
+        transaction,
+      });
 
       const task = await PropertyTask.findOne({
         where: {
@@ -818,12 +807,13 @@ class PropertyTaskService {
   static async listTaskStatusEvents(userId, propertyId, taskId, options = {}) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     const normalizedTaskId = toIntegerId(taskId, "taskId");
-    await requirePropertyPermission(
+    await requirePropertyPermission({
       userId,
-      normalizedPropertyId,
-      READ_PERMISSION_LEVELS,
-      options
-    );
+      propertyId: normalizedPropertyId,
+      allowedLevels: READ_PERMISSION_LEVELS,
+      transaction: options.transaction,
+      lock: options.lock,
+    });
 
     const task = await PropertyTask.findOne({ where: { id: normalizedTaskId, property_id: normalizedPropertyId }, transaction: options.transaction });
     const access = sourceAccess(userId, normalizedPropertyId, options);

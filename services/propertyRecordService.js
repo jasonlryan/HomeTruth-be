@@ -1,3 +1,4 @@
+const propertyAccess = require("./propertyAccess");
 const hasCurrentReadPermission = require("./propertyReadPermission");
 const crypto = require("crypto");
 const {
@@ -213,14 +214,11 @@ const buildProfile = async (property, relationship, options = {}) => {
   };
 };
 
-const getActiveRelationship = async (propertyId, userId) =>
-  PropertyPerson.findOne({
-    where: {
-      property_id: propertyId,
-      user_id: userId,
-      relationship_status: "active",
-    },
-  });
+const requirePropertyPermission = propertyAccess(
+  PropertyPerson,
+  PropertyRecordError,
+  "You do not have permission to update this property"
+);
 
 class PropertyRecordService {
   static async createPropertyRecord(userId, payload) {
@@ -286,10 +284,7 @@ class PropertyRecordService {
   }
 
   static async getPropertyRecord(userId, propertyId) {
-    const relationship = await getActiveRelationship(propertyId, userId);
-    if (!hasCurrentReadPermission(relationship)) {
-      throw new PropertyRecordError("Property record not found", 404);
-    }
+    const relationship = await requirePropertyPermission({ userId, propertyId });
 
     const property = await Property.findByPk(propertyId);
     if (!property) {
@@ -300,17 +295,9 @@ class PropertyRecordService {
   }
 
   static async updatePropertyRecord(userId, propertyId, payload) {
-    const relationship = await getActiveRelationship(propertyId, userId);
-    if (!hasCurrentReadPermission(relationship)) {
-      throw new PropertyRecordError("Property record not found", 404);
-    }
-
-    if (!MANAGE_PERMISSION_LEVELS.has(relationship.permission_level)) {
-      throw new PropertyRecordError(
-        "You do not have permission to update this property",
-        403
-      );
-    }
+    const relationship = await requirePropertyPermission({
+      userId, propertyId, allowedLevels: MANAGE_PERMISSION_LEVELS,
+    });
 
     return sequelize.transaction(async (transaction) => {
       const property = await Property.findByPk(propertyId, { transaction });
