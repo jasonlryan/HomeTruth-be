@@ -67,11 +67,14 @@ test('search shared sources before counting and paginating', { skip: !process.en
   assert.equal(last.total_count, 25);
   assert.equal(last.documents.at(-1).id, rows[0].id);
   for (const value of ['  WiNter ', 'doc-unique', 'PIPEwork', "owner's", 'example.invalid',
-    'stored-file', 'original-file', '%', '_', '50%!_', last.documents.at(-1).document_hash]) {
+    'stored-file', 'original-file', '%', '_', '50%!_']) {
     const data = await list(value);
     assert.equal(data.total_count, 1, value);
     assert.equal(data.documents[0].id, rows[0].id);
   }
+  assert.equal((await list(last.documents.at(-1).document_hash)).total_count, 0);
+  const fallback = await list(last.documents.at(-2).document_hash.toUpperCase());
+  assert.deepEqual(fallback.documents.map(row => row.id), [rows[1].id]);
   assert.equal((await list('HiddenOnly')).total_count, 0);
   assert.equal((await list('heating')).total_count, 2);
   assert.equal((await list('boiler', { category: 'Heating', entryMethod: 'file_upload' })).total_count, 2);
@@ -83,4 +86,24 @@ test('search shared sources before counting and paginating', { skip: !process.en
   assert.equal(first.documents.length, 10);
   assert.equal(second.documents.length, 2);
   assert.deepEqual([...first.documents, ...second.documents].map(d => d.id), rows.slice(0, 12).reverse().map(d => d.id));
+
+  // Exercise real multipart parsing, persistence and listing without external indexing.
+  const vectors = require('../services/vectorStore');
+  t.mock.method(vectors, 'storeDocuments', async chunks => chunks.length);
+  const form = new FormData();
+  form.append('document', new Blob(['New boiler guidance.'], { type: 'text/plain' }), 'new-guide.txt');
+  form.append('title', 'New Boiler Guide');
+  form.append('tags', JSON.stringify(['FreshTag']));
+  form.append('documentId', sessionId);
+  const upload = await fetch('http://127.0.0.1:' + server.address().port + '/api/documents/knowledge', {
+    method: 'POST', headers: { authorization: token }, body: form,
+  });
+  try {
+    assert.equal(upload.status, 200);
+    assert.equal((await list('boiler')).total_count, 13);
+    assert.equal((await list('freshtag')).documents[0].document_id, sessionId);
+    assert.equal(await UserDocument.count({ where: { user_id: owner.id } }), 1);
+  } finally {
+    await Document.destroy({ where: { documentId: sessionId } });
+  }
 });

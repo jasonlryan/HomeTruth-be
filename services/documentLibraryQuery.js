@@ -25,7 +25,8 @@ function documentLibraryQuery({ page = '1', limit = '10', category, entryMethod,
       ...['title', 'filename', 'originalName', 'documentId', 'category', 'source', 'url']
         .map(name => contains(col(name))),
       contains(cast(col('id'), 'CHAR')),
-      contains(hash),
+      // Only the fallback ID is displayed when no explicit document ID exists.
+      { [Op.and]: [{ documentId: { [Op.or]: [null, ''] } }, contains(hash)] },
       where(fn('JSON_SEARCH', tags, 'one', pattern, '!'), { [Op.ne]: null }),
     ];
   }
