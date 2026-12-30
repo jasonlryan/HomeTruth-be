@@ -1,5 +1,16 @@
 const NotificationSettings = require('../../models/notification');
 
+const userSettings = require('../../services/userSettings');
+const defaults = {
+    documentAnalysisComplete: true,
+    chatSummaryFollowUps: true,
+    newAiInsightsAvailable: true,
+    propertyAlerts: true,
+    extensionSaveConfirmations: false,
+    tipsAndProductUpdates: false
+};
+const store = userSettings(NotificationSettings, defaults);
+
 class NotificationSettingsController {
     // Get notification settings for a user
     static async getSettings(req, res) {
@@ -14,22 +25,7 @@ class NotificationSettingsController {
 
             const user_id = req.user.id;
             
-            let settings = await NotificationSettings.findOne({
-                where: { user_id }
-            });
-
-            // If no settings exist, create default settings
-            if (!settings) {
-                settings = await NotificationSettings.create({
-                    user_id,
-                    documentAnalysisComplete: true,
-                    chatSummaryFollowUps: true,
-                    newAiInsightsAvailable: true,
-                    propertyAlerts: true,
-                    extensionSaveConfirmations: false,
-                    tipsAndProductUpdates: false
-                });
-            }
+            const settings = await store.read(user_id);
 
             res.status(200).json({
                 success: true,
@@ -60,14 +56,7 @@ class NotificationSettingsController {
             const updateData = req.body;
 
             // FIXED: Validate update data
-            const validSettings = [
-                'documentAnalysisComplete',
-                'chatSummaryFollowUps',
-                'newAiInsightsAvailable',
-                'propertyAlerts',
-                'extensionSaveConfirmations',
-                'tipsAndProductUpdates'
-            ];
+            const validSettings = Object.keys(defaults);
 
             // Filter out invalid settings
             const filteredUpdateData = {};
@@ -91,43 +80,11 @@ class NotificationSettingsController {
                 });
             }
 
-            // Try to update existing settings
-            const [updatedRowsCount] = await NotificationSettings.update(
-                filteredUpdateData,
-                {
-                    where: { user_id }
-                }
-            );
-
-            if (updatedRowsCount === 0) {
-                // If no rows were updated, create new settings
-                const newSettings = await NotificationSettings.create({
-                    user_id,
-                    documentAnalysisComplete: true,
-                    chatSummaryFollowUps: true,
-                    newAiInsightsAvailable: true,
-                    propertyAlerts: true,
-                    extensionSaveConfirmations: false,
-                    tipsAndProductUpdates: false,
-                    ...filteredUpdateData
-                });
-                
-                return res.status(201).json({
-                    success: true,
-                    message: 'Notification settings created',
-                    data: newSettings
-                });
-            }
-
-            // Fetch updated settings to return
-            const updatedSettings = await NotificationSettings.findOne({
-                where: { user_id }
-            });
-
-            res.status(200).json({
+            const { created, data } = await store.save(user_id, filteredUpdateData);
+            return res.status(created ? 201 : 200).json({
                 success: true,
-                message: 'Notification settings updated successfully',
-                data: updatedSettings
+                message: created ? 'Notification settings created' : 'Notification settings updated successfully',
+                data
             });
         } catch (error) {
             console.error('Error updating notification settings:', error);
@@ -155,14 +112,7 @@ class NotificationSettingsController {
             const { value } = req.body;
 
             // Validate setting name
-            const validSettings = [
-                'documentAnalysisComplete',
-                'chatSummaryFollowUps',
-                'newAiInsightsAvailable',
-                'propertyAlerts',
-                'extensionSaveConfirmations',
-                'tipsAndProductUpdates'
-            ];
+            const validSettings = Object.keys(defaults);
 
             if (!validSettings.includes(setting_name)) {
                 return res.status(400).json({
@@ -180,45 +130,11 @@ class NotificationSettingsController {
                 });
             }
 
-            // Try to update existing settings
-            const [updatedRowsCount] = await NotificationSettings.update(
-                { [setting_name]: value },
-                {
-                    where: { user_id }
-                }
-            );
-
-            if (updatedRowsCount === 0) {
-                // If no rows were updated, create new settings with this specific setting
-                const defaultSettings = {
-                    user_id,
-                    documentAnalysisComplete: true,
-                    chatSummaryFollowUps: true,
-                    newAiInsightsAvailable: true,
-                    propertyAlerts: true,
-                    extensionSaveConfirmations: false,
-                    tipsAndProductUpdates: false,
-                    [setting_name]: value
-                };
-
-                const newSettings = await NotificationSettings.create(defaultSettings);
-                
-                return res.status(201).json({
-                    success: true,
-                    message: 'Notification settings created with updated setting',
-                    data: newSettings
-                });
-            }
-
-            // Fetch updated settings to return
-            const updatedSettings = await NotificationSettings.findOne({
-                where: { user_id }
-            });
-
-            res.status(200).json({
+            const { created, data } = await store.save(user_id, { [setting_name]: value });
+            return res.status(created ? 201 : 200).json({
                 success: true,
-                message: `${setting_name} updated successfully`,
-                data: updatedSettings
+                message: created ? 'Notification settings created with updated setting' : `${setting_name} updated successfully`,
+                data
             });
         } catch (error) {
             console.error('Error updating notification setting:', error);
@@ -243,46 +159,11 @@ class NotificationSettingsController {
 
             const user_id = req.user.id;
 
-            const defaultSettings = {
-                documentAnalysisComplete: true,
-                chatSummaryFollowUps: true,
-                newAiInsightsAvailable: true,
-                propertyAlerts: true,
-                extensionSaveConfirmations: false,
-                tipsAndProductUpdates: false
-            };
-
-            // Try to update existing settings
-            const [updatedRowsCount] = await NotificationSettings.update(
-                defaultSettings,
-                {
-                    where: { user_id }
-                }
-            );
-
-            if (updatedRowsCount === 0) {
-                // If no rows were updated, create new settings with defaults
-                const newSettings = await NotificationSettings.create({
-                    user_id,
-                    ...defaultSettings
-                });
-                
-                return res.status(201).json({
-                    success: true,
-                    message: 'Default notification settings created',
-                    data: newSettings
-                });
-            }
-
-            // Fetch updated settings to return
-            const updatedSettings = await NotificationSettings.findOne({
-                where: { user_id }
-            });
-
-            res.status(200).json({
+            const { created, data } = await store.save(user_id);
+            return res.status(created ? 201 : 200).json({
                 success: true,
-                message: 'Notification settings reset to defaults',
-                data: updatedSettings
+                message: created ? 'Default notification settings created' : 'Notification settings reset to defaults',
+                data
             });
         } catch (error) {
             console.error('Error resetting notification settings:', error);

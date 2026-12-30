@@ -156,20 +156,8 @@ async continueAIBudgetChat(req, res) {
     const nextQuestionObj = remainingQuestions[0] || null;
     const currentQuestionIndex = nextQuestionObj ? nextQuestionObj.index : questionOrder.length;
 
-    // If current answer was NOT included in the parsed data or has validation errors, re-ask the same question with guidance
-    if (!answered(result.value) && currentField) {
-      let assistantReply = '';
-      // If there's a validation error, show the specific error message
-      if (result.error) {
-        assistantReply += `I need to clarify something about your answer for "${currentQuestionBeforeUpdate.question}". `;
-        assistantReply += result.error;
-        assistantReply += `\n\nPlease provide a valid answer for this question.`;
-      } else {
-        assistantReply += `I still need your answer to: "${currentQuestionBeforeUpdate.question}". `;
-        assistantReply += definition.guidance;
-      }
-
-      // Append assistant reply to updated history and save
+    async function finishTurn(assistantReply, message, question, validationErrors = {}) {
+      // Append assistant reply to history and save
       const finalHistory = [
         ...updatedHistory,
         { role: 'assistant', content: assistantReply }
@@ -181,18 +169,18 @@ async continueAIBudgetChat(req, res) {
 
       return res.status(200).json({
         success: true,
-        message: result.error ? 'Chat message processed but current answer is invalid' : 'Chat message processed but current question not answered',
+        message,
         data: {
           reply: assistantReply,
           budgetCalculation: budgetSummary,
           extractedData,
-          validationErrors: result.error ? { [currentField]: result.error } : {},
+          validationErrors,
           questionProgress: {
             current: currentQuestionIndex,
             total: questionOrder.length,
             percentage: completionPercentage,
             completed: completedQuestions.length,
-            currentQuestion: currentQuestionBeforeUpdate?.question || 'All completed',
+            currentQuestion: question?.question || 'All completed',
             isCompleted,
             allDataCollected: isCompleted,
             readyForEstimate: isCompleted,
@@ -207,6 +195,27 @@ async continueAIBudgetChat(req, res) {
           status: isCompleted ? 'READY_FOR_ESTIMATE' : 'COLLECTING_DATA'
         }
       });
+    }
+
+    // If current answer was NOT included in the parsed data or has validation errors, re-ask the same question with guidance
+    if (!answered(result.value) && currentField) {
+      let assistantReply = '';
+      // If there's a validation error, show the specific error message
+      if (result.error) {
+        assistantReply += `I need to clarify something about your answer for "${currentQuestionBeforeUpdate.question}". `;
+        assistantReply += result.error;
+        assistantReply += `\n\nPlease provide a valid answer for this question.`;
+      } else {
+        assistantReply += `I still need your answer to: "${currentQuestionBeforeUpdate.question}". `;
+        assistantReply += definition.guidance;
+      }
+
+      return await finishTurn(
+        assistantReply,
+        result.error ? 'Chat message processed but current answer is invalid' : 'Chat message processed but current question not answered',
+        currentQuestionBeforeUpdate,
+        result.error ? { [currentField]: result.error } : {}
+      );
     }
 
     // If we got here, the current field was answered (or there was no currentField) — continue and ask the AI to provide the next conversational prompt
@@ -253,45 +262,7 @@ User's latest message: "${userMessage}"
 
     const assistantReply = response.choices[0].message.content;
 
-    // Append assistant reply to history and save
-    const finalHistory = [
-      ...updatedHistory,
-      { role: 'assistant', content: assistantReply }
-    ];
-
-    await freshBudget.update({ conversation_history: encode(finalHistory) });
-
-    const budgetSummary = createBudgetSummary(freshBudget);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Chat message processed and data updated',
-      data: {
-        reply: assistantReply,
-        budgetCalculation: budgetSummary,
-        extractedData,
-        validationErrors: {},
-        questionProgress: {
-          current: currentQuestionIndex,
-          total: questionOrder.length,
-          percentage: completionPercentage,
-          completed: completedQuestions.length,
-          currentQuestion: nextQuestionObj?.question || 'All completed',
-          isCompleted,
-          allDataCollected: isCompleted,
-          readyForEstimate: isCompleted,
-          showEstimateButton: isCompleted
-        },
-        completedQuestions: completedQuestions.map((q) => ({
-          number: q.index,
-          question: q.question,
-          field: q.field,
-          answer: q.answer
-        })),
-        status: isCompleted ? 'READY_FOR_ESTIMATE' : 'COLLECTING_DATA'
-      }
-    });
-
+    return await finishTurn(assistantReply, 'Chat message processed and data updated', nextQuestionObj);
   } catch (error) {
     console.error('Error continuing AI budget chat:', error);
     return res.status(500).json({

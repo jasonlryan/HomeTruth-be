@@ -162,8 +162,8 @@ const findUserCohortContext = async (userId, propertyId, options = {}) => {
   if (userId) where.user_id = userId;
   if (propertyId) where.property_id = propertyId;
 
-  let member = await CohortMember.findOne({
-    where,
+  const latestMember = filters => CohortMember.findOne({
+    where: filters,
     include: [
       {
         model: PartnerCohort,
@@ -179,23 +179,9 @@ const findUserCohortContext = async (userId, propertyId, options = {}) => {
     transaction: options.transaction,
   });
 
+  let member = await latestMember(where);
   if (!member && userId && propertyId) {
-    member = await CohortMember.findOne({
-      where: { user_id: userId },
-      include: [
-        {
-          model: PartnerCohort,
-          required: true,
-          include: [
-            { model: Partner, required: true },
-            { model: PartnerProgramme, required: false },
-            { model: PartnerCampaign, required: false },
-          ],
-        },
-      ],
-      order: [["updatedAt", "DESC"]],
-      transaction: options.transaction,
-    });
+    member = await latestMember({ user_id: userId });
   }
 
   if (!member) return null;
