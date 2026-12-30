@@ -19,7 +19,7 @@ router.get('/documents', auth, documentController.getUserDocuments);
 // Get specific document info
 router.get('/documents/:documentId', auth, documentController.getDocumentInfo);
 
-// Preview document content
+// Admin text export and shared source preview
 router.get('/documents/:documentId/download', auth, checkRole(['admin']), documentController.downloadText);
 router.get('/documents/:documentId/preview', auth, documentController.previewDocument);
 

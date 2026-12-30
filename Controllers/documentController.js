@@ -179,7 +179,7 @@ const documentController = {
       const { count, rows: documents } = await Document.findAndCountAll({
         ...query,
         attributes: ['id', 'sessionId', 'title', 'filename', 'originalName', 'fileType', 'fileSize', 'chunksCount', 'category', 'priority', 'source', 'tags', 'entryMethod', 'url', 'processedAt', 'createdAt', 'documentId',
-          [sequelize.fn('CHAR_LENGTH', sequelize.col('textContent')), 'text_length']]
+          [sequelize.fn('LENGTH', sequelize.col('textContent')), 'text_length']]
       });
 
       const formattedDocuments = documents.map(listEntry);
@@ -343,6 +343,9 @@ const documentController = {
 
   // Shared uploads retain cleaned text only. Never reconstruct an original file from a preview.
   async downloadText(req, res) {
+    if (!req.user?.id) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
     const { documentId } = req.params;
     if (!/^[1-9]\d*$/.test(documentId) || !Number.isSafeInteger(Number(documentId))) {
       return res.status(400).json({ success: false, message: 'Invalid document ID' });
@@ -392,8 +395,12 @@ const documentController = {
 
       // Get preview of text content
       const textContent = document.textContent || '';
-      const previewText = textContent.length > parseInt(preview_length)
-        ? textContent.substring(0, parseInt(preview_length)) + '...'
+      const limit = Number(preview_length);
+      if (!Number.isSafeInteger(limit) || limit < 0 || typeof preview_length === 'object') {
+        return res.status(400).json({ success: false, message: 'Invalid preview length' });
+      }
+      const previewText = textContent.length > limit
+        ? textContent.slice(0, limit) + '...'
         : textContent;
 
       return res.status(200).json({
@@ -403,8 +410,8 @@ const documentController = {
           title: document.title || document.originalName || 'Untitled',
           preview: previewText,
           full_content_length: textContent.length,
-          preview_length: parseInt(preview_length),
-          has_more_content: textContent.length > parseInt(preview_length),
+          preview_length: limit,
+          has_more_content: textContent.length > limit,
           chunks_count: document.chunksCount || 0,
           url: document.url || null,
           file_type: document.fileType || '',

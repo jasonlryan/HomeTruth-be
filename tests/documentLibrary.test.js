@@ -12,7 +12,7 @@ test('library defaults, stable sorting and malformed parameters', () => {
 });
 
 // Set HT370_MYSQL_PORT to the loopback port of an isolated MySQL 8 fixture.
-test('search shared sources before counting and paginating', { skip: !process.env.HT370_MYSQL_PORT }, async t => {
+test('shared library search, full text downloads and isolated owner previews', { skip: !process.env.HT370_MYSQL_PORT }, async t => {
   const port = Number(process.env.HT370_MYSQL_PORT);
   assert.ok(Number.isInteger(port) && port > 1024 && port !== 3306);
   Object.assign(process.env, {
@@ -104,6 +104,10 @@ test('search shared sources before counting and paginating', { skip: !process.en
   assert.equal(detail.textContent, text);
   assert.equal(preview.preview, text.slice(0, 500) + '...');
   assert.equal(preview.has_more_content, true);
+  assert.equal((await get(item + '/preview?preview_length=bad')).status, 400);
+  const complete = (await (await get(item + '/preview?preview_length=4000')).json()).data;
+  assert.equal(complete.has_more_content, false);
+  assert.equal(complete.preview, text);
   assert.equal(preview.document_hash, detail.document_hash);
   assert.equal(preview.source_url, 'example.invalid');
   const download = item + '/download';
@@ -114,6 +118,8 @@ test('search shared sources before counting and paginating', { skip: !process.en
   assert.equal(await result.text(), text);
   assert.equal((await get(download, member)).status, 403);
   assert.equal((await get(download, null)).status, 401);
+  const noActor = jwt.sign({ role: 'admin' }, process.env.JWT_SECRET);
+  assert.equal((await get(download, noActor)).status, 401);
   assert.equal((await get(item + 'junk/download')).status, 400);
   assert.equal((await get('/api/documents/documents/' + rows[1].id + '/download')).status, 404);
   const listed = (await list('winter')).documents[0];
