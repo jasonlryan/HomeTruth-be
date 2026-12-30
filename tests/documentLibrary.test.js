@@ -65,6 +65,45 @@ test('search shared sources before counting and paginating', { skip: !process.en
   await list('winter', { page: '0' }, 400);
   const last = await list(' ', { page: 3 });
   assert.equal(last.total_count, 25);
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const get = (path, auth = token) => fetch(base + path, {
+    headers: auth ? { authorization: auth } : {},
+  });
+  const member = jwt.sign({ id: owner.id + 1, role: 'user' }, process.env.JWT_SECRET);
+  const text = 'Résumé — guidance\n'.repeat(120);
+  const item = '/api/documents/documents/' + rows[0].id;
+  await rows[0].update({ textContent: text });
+  const detail = (await (await get(item)).json()).data;
+  const preview = (await (await get(item + '/preview')).json()).data;
+  assert.equal(detail.textContent, text);
+  assert.equal(preview.preview, text.slice(0, 500) + '...');
+  assert.equal(preview.has_more_content, true);
+  assert.equal(preview.document_hash, detail.document_hash);
+  assert.equal(preview.source_url, 'example.invalid');
+  const download = item + '/download';
+  const result = await get(download);
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('content-type'), /^text\/plain/);
+  assert.match(result.headers.get('content-disposition'), /^attachment/);
+  assert.equal(await result.text(), text);
+  assert.equal((await get(download, member)).status, 403);
+  assert.equal((await get(download, null)).status, 401);
+  assert.equal((await get(item + 'junk/download')).status, 400);
+  assert.equal((await get('/api/documents/documents/' + rows[1].id + '/download')).status, 404);
+  const listed = (await list('winter')).documents[0];
+  assert.equal(listed.text_available, true);
+  assert.equal(listed.textContent, undefined);
+  assert.equal(last.documents.at(-2).text_available, false);
+  for (const entry of [detail, preview]) {
+    for (const field of ['document_id', 'document_hash', 'mime_type', 'source_url', 'tags', 'processed_at_formatted']) {
+      assert.deepEqual(entry[field], listed[field], field);
+    }
+  }
+  for (const [fileType, entryMethod] of [['.docx','file_upload'], ['.txt','file_upload'],
+    ['.html','url_scrape'], ['.txt','manual_entry']]) {
+    await rows[0].update({ fileType, entryMethod });
+    assert.equal(await (await get(download)).text(), text);
+  }
   assert.equal(last.documents.at(-1).id, rows[0].id);
   for (const value of ['  WiNter ', 'doc-unique', 'PIPEwork', "owner's", 'example.invalid',
     'stored-file', 'original-file', '%', '_', '50%!_']) {
