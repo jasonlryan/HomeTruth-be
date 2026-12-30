@@ -9,7 +9,7 @@ function load(relative, dependencies) {
   const filename = path.join(__dirname, '..', relative);
   const module = { exports: {} };
   vm.runInNewContext('(function(require,module,exports,__dirname){' + fs.readFileSync(filename, 'utf8') + '\n})', { console: { log() {}, error() {} } }, { filename })(
-    name => name in dependencies ? dependencies[name] : name === "./propertyReadPermission" ? require("../services/propertyReadPermission") : require(name), module, module.exports, path.dirname(filename));
+    name => name in dependencies ? dependencies[name] : ["./propertyAccess", "./propertyReadPermission"].includes(name) ? require("../services/" + name.slice(2)) : require(name), module, module.exports, path.dirname(filename));
   return module.exports;
 }
 function fixture(options = {}) {
@@ -45,12 +45,11 @@ function fixture(options = {}) {
         if (options.linkFails) throw Error('link unavailable');
         const row = { id: 20, ...values }; transaction.links.push(row); return row;
       } }
-    }, './pilotAnalyticsService': { recordEvent: async () => {} }
+    }, './pilotAnalyticsService': options.analytics || { recordEventSilently: async () => null }
   });
-  const multer = () => ({}); multer.diskStorage = () => ({});
   const { UserDocumentController } = load('Controllers/userDocumentController.js', {
     fs: { existsSync: name => files.has(name), unlinkSync: name => { if (options.fileCleanupFails) throw Error('Cannot remove file'); files.delete(name); } },
-    multer, '../models': { UserDocument: Document }, '../config/database': db,
+    '../models': { UserDocument: Document }, '../config/database': db,
     '../services/propertyDocumentService': link,
     '../services/userDocumentAnalysisService': { analyzeDocument: async () => ({ doc_type: 'other' }) },
     '../utils/documentProcessor': { processFile: async (file) => {
@@ -226,10 +225,27 @@ test('candidate link recheck uses shared read permission and fetches only reques
         assert.equal(where.is_active, true); assert.equal(attributes.length, 1); assert.equal(attributes[0], 'user_document_id');
         return [{ user_document_id: 22 }];
       } }
-    }, './pilotAnalyticsService': {}
+    }, './pilotAnalyticsService': {recordEventSilently: async () => null}
   });
   assert.equal((await service.listAccessibleDocumentIds(7, 10, [22]))[0], 22);
   permission = null;
   await assert.rejects(service.listAccessibleDocumentIds(7, 10, [22]), { statusCode: 404 });
   assert.equal(calls, 1);
+});
+
+test('a failed pilot event leaves the owned upload and link committed', async t => {
+  const analytics = load('services/pilotAnalyticsService.js', {
+    '../models': {}, sequelize: require('sequelize'),
+  });
+  const record = t.mock.method(analytics, 'recordEvent', async () => { throw Error('offline'); });
+  const f = fixture({ analytics });
+  const res = await f.upload();
+  assert.equal(res.body.success, true);
+  assert.equal(f.committed.length, 1);
+  assert.equal(f.transactions[0].links.length, 1);
+  const [payload, options] = record.mock.calls[0].arguments;
+  assert.equal(payload.eventName, 'document_linked');
+  assert.equal(payload.userId, 7);
+  assert.equal(payload.propertyId, 10);
+  assert.equal(options.transaction, f.transactions[0]);
 });

@@ -1,18 +1,7 @@
 const PropertyRecordService = require("../services/propertyRecordService");
 const PropertyDocumentService = require("../services/propertyDocumentService");
 
-const handleError = (res, error) => {
-  const statusCode = error.statusCode || 500;
-
-  if (statusCode >= 500) {
-    console.error("Property record error:", error);
-  }
-
-  return res.status(statusCode).json({
-    success: false,
-    message: error.message || "Property record request failed",
-  });
-};
+const handleError = require("../utils/controllerError")("Property record");
 
 class PropertyRecordController {
   static async createPropertyRecord(req, res) {

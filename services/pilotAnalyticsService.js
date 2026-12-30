@@ -426,6 +426,15 @@ const buildReadiness = (cohort, metrics) => {
 };
 
 class PilotAnalyticsService {
+  static async recordEventSilently(payload, options = {}) {
+    try {
+      return await this.recordEvent(payload, options);
+    } catch (error) {
+      console.error("Pilot event capture failed:", error?.message);
+      return null;
+    }
+  }
+
   static async recordEvent(payload = {}, options = {}) {
     const eventName = normalizeEventName(payload.eventName || payload.event_name);
     const userId = toIntegerOrNull(payload.userId || payload.user_id);

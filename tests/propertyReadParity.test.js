@@ -48,7 +48,8 @@ function fixture() {
       if (dep === '../models/homeItemEvidence') return models.HomeItemEvidence;
       if (dep === 'sequelize') return {Op: {in: inKey}};
       if (dep === '../config/database') return {transaction: async fn => fn({LOCK: {UPDATE: 'UPDATE'}})};
-      if (dep === './pilotAnalyticsService' || dep === './surveyPassageService') return {};
+      if (dep === './pilotAnalyticsService') return {recordEventSilently: async () => null};
+      if (dep === './surveyPassageService') return {};
       if (dep.startsWith('./')) return load(dep.slice(2));
       return require(dep);
     }, module, module.exports);
@@ -96,7 +97,7 @@ test('each new read rejects withdrawn, missing, replaced, wrong-home and inactiv
 });
 
 test('effective membership dates and read levels deny every domain read', async () => {
-  for (const patch of [{relationship_status: 'ended'}, {start_date: '9999-01-01'}, {end_date: new Date().toISOString().slice(0, 10)}, {permission_level: 'none'}]) {
+  for (const patch of [{user_id: 99}, {property_id: 99}, {end_date: '2000-01-01'}, {relationship_status: 'ended'}, {start_date: '9999-01-01'}, {end_date: new Date().toISOString().slice(0, 10)}, {permission_level: 'none'}]) {
     const f = fixture(); Object.assign(f.rows.PropertyPerson[0], patch);
     for (const read of [() => f.facts.listPropertyFacts(7, 10), () => f.tasks.listPropertyTasks(7, 10), () => f.records.getPropertyRecord(7, 10), () => f.documents.listPropertyDocuments(7, 10)]) {
       await assert.rejects(read());
@@ -199,4 +200,39 @@ test('unknown source cannot authorise a fact even while its document is live', a
   const f=fixture();f.rows.EvidenceSource[0].source_access='unknown';
   assert.equal((await f.facts.listPropertyFacts(7,10)).facts.length,1);
   assert.equal((await f.tasks.listPropertyTasks(7,10)).length,1);
+});
+
+test('read-only members get 403 for writes and review locks the relationship in the caller transaction', async () => {
+  const f = fixture();
+  const transaction = { LOCK: { UPDATE: 'update' } };
+  const member = f.rows.PropertyPerson[0];
+  member.permission_level = 'read';
+  for (const write of [
+    () => f.tasks.reviewAuthority(7, 10, transaction),
+    () => f.records.updatePropertyRecord(7, 10, {}),
+    () => f.documents.assertCanLinkToProperty(7, 10),
+    () => f.facts.createEvidenceSource(7, 10, { sourceType: 'manual', sourceName: 'Fixture' }),
+  ]) await assert.rejects(write(), { statusCode: 403 });
+
+  member.permission_level = 'manage';
+  f.models.PropertyPerson.findOne = async query => {
+    assert.equal(query.where.user_id, 7);
+    assert.equal(query.where.property_id, 10);
+    assert.equal(query.transaction, transaction);
+    assert.equal(query.lock, transaction.LOCK.UPDATE);
+    return member;
+  };
+  assert.equal(await f.tasks.reviewAuthority(7, 10, transaction), member);
+});
+
+test('membership never grants an omitted or unknown permission', async () => {
+  const { propertyAccess } = require('../services/propertyAccess');
+  const { models } = fixture();
+  class Denied extends Error {
+    constructor(message, statusCode) { super(message); this.statusCode = statusCode; }
+  }
+  const check = propertyAccess(models.PropertyPerson, Denied, 'Denied');
+  for (const permission of [undefined, 'unknown', 'manage']) {
+    await assert.rejects(check({ userId: 7, propertyId: 10, permission }), { statusCode: 403 });
+  }
 });

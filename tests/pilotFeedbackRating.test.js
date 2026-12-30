@@ -50,3 +50,15 @@ test('admin observation periods use an inclusive calculation-time upper bound, i
  const all = h.queries[0].occurred_at; assert.equal(all[Op.gte], undefined); assert.ok(all[Op.lte] >= before && all[Op.lte] <= after);
  h.queries.length = 0; await h.service.getCohortReport({ period: '7d' }); const rolling = h.queries[0].occurred_at; assert.ok(rolling[Op.gte] < rolling[Op.lte]); assert.ok(rolling[Op.lte] <= new Date());
 });
+
+test('best-effort events forward the original context and isolate failure', async t => {
+  const { service } = harness();
+  const payload = { userId: 7 }, options = { transaction: {} };
+  const record = t.mock.method(service, 'recordEvent', async () => 42);
+  assert.equal(await service.recordEventSilently(payload, options), 42);
+  assert.equal(record.mock.calls[0].arguments[0], payload);
+  assert.equal(record.mock.calls[0].arguments[1], options);
+  record.mock.mockImplementation(async () => { throw new Error('offline'); });
+  t.mock.method(console, 'error', () => {});
+  assert.equal(await service.recordEventSilently(payload, options), null);
+});

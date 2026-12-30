@@ -11,9 +11,9 @@ function fixture() {
  const models={PropertyPerson:{findOne:async()=>state.role?{relationship_status:'active',permission_level:state.role}:null},
   PropertyTask:{findOne:async()=>state.existing,create:async value=>{state.creates++;return {id:8,...value};}},
   PropertyTaskStatusEvent:{create:async()=>{}}};
- const deps={'./propertyReadPermission':require('../services/propertyReadPermission'),'./propertyContextSourceAccess':()=>({prepare:async()=>{},task:async()=>true}),'sequelize':{Op:{}},'../config/database':{transaction:async fn=>fn({LOCK:{UPDATE:'UPDATE'}})},'../models':models,
+ const deps={'./propertyAccess':require('../services/propertyAccess'),'./propertyContextSourceAccess':()=>({prepare:async()=>{},task:async()=>true}),'sequelize':{Op:{}},'../config/database':{transaction:async fn=>fn({LOCK:{UPDATE:'UPDATE'}})},'../models':models,
   './surveyPassageService':survey,'./propertyDocumentService':{linkUserDocumentToProperty:async()=>{state.links++;return {id:4};}},
-  './propertyFactService':{createEvidenceSource:async()=>({id:11})},'./pilotAnalyticsService':{}};
+  './propertyFactService':{createEvidenceSource:async()=>({id:11})},'./pilotAnalyticsService':{recordEventSilently: async () => null}};
  const sandbox={module:{exports:{}},require:name=>{assert.ok(name in deps,name);return deps[name];}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../services/propertyTaskService'),'utf8'),sandbox);
  const payload={title:'Ask a roofer to inspect the slipped tiles',requestId:'test-request-123456',passage:selection};

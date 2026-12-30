@@ -1,6 +1,6 @@
+const { propertyAccess } = require("./propertyAccess");
 const sourceAccess = require("./propertyContextSourceAccess");
 const factOrigin = require("./propertyFactOrigin");
-const hasCurrentReadPermission = require("./propertyReadPermission");
 const sequelize = require("../config/database");
 const { Op } = require("sequelize");
 const {
@@ -11,9 +11,6 @@ const {
   UserDocument,
 } = require("../models");
 const PilotAnalyticsService = require("./pilotAnalyticsService");
-
-const READ_PERMISSION_LEVELS = new Set(["read", "contribute", "manage", "admin"]);
-const CONTRIBUTOR_PERMISSION_LEVELS = new Set(["contribute", "manage", "admin"]);
 
 const FACT_TAXONOMY = {
   maintenance: new Set(["last_service_date", "next_service_due"]),
@@ -83,36 +80,11 @@ const normalizeConfidence = (value) => {
   return confidence;
 };
 
-const getActiveRelationship = async (userId, propertyId, options = {}) =>
-  PropertyPerson.findOne({
-    where: {
-      property_id: propertyId,
-      user_id: userId,
-      relationship_status: "active",
-    },
-    transaction: options.transaction,
-  });
-
-const requirePropertyPermission = async (
-  userId,
-  propertyId,
-  allowedPermissionLevels,
-  options = {}
-) => {
-  const relationship = await getActiveRelationship(userId, propertyId, options);
-  if (!hasCurrentReadPermission(relationship)) {
-    throw new PropertyFactError("Property record not found", 404);
-  }
-
-  if (!allowedPermissionLevels.has(relationship.permission_level)) {
-    throw new PropertyFactError(
-      "You do not have permission to manage facts for this property",
-      403
-    );
-  }
-
-  return relationship;
-};
+const requirePropertyPermission = propertyAccess(
+  PropertyPerson,
+  PropertyFactError,
+  "You do not have permission to manage facts for this property"
+);
 
 const normalizeFactKey = (payload = {}) => {
   const factNamespace = payload.factNamespace || payload.fact_namespace;
@@ -326,20 +298,16 @@ const findLinkedPropertyDocument = async (propertyId, propertyDocumentId, option
     transaction: options.transaction,
   });
 
-const recordPilotEventSilently = async (payload, options = {}) => {
-  try {
-    return await PilotAnalyticsService.recordEvent(payload, options);
-  } catch (error) {
-    console.error("Pilot event capture failed:", error.message);
-    return null;
-  }
-};
-
 class PropertyFactService {
   static async listCurrentFactsForProperty(propertyId, options = {}) {
     const userId = options.userId;
     if (!userId) throw new PropertyFactError("Property record not found", 404);
-    await requirePropertyPermission(userId, toIntegerId(propertyId, "propertyId"), READ_PERMISSION_LEVELS, options);
+    await requirePropertyPermission({
+      userId,
+      propertyId: toIntegerId(propertyId, "propertyId"),
+      permission: "read",
+      transaction: options.transaction,
+    });
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     const facts = await PropertyFact.findAll({
       where: {
@@ -376,12 +344,12 @@ class PropertyFactService {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     const evidencePayload = normalizeEvidencePayload(payload);
 
-    await requirePropertyPermission(
+    await requirePropertyPermission({
       userId,
-      normalizedPropertyId,
-      CONTRIBUTOR_PERMISSION_LEVELS,
-      options
-    );
+      propertyId: normalizedPropertyId,
+      permission: "contribute",
+      transaction: options.transaction,
+    });
 
     let userDocumentId = evidencePayload.user_document_id;
     let propertyDocumentId = evidencePayload.property_document_id;
@@ -450,12 +418,12 @@ class PropertyFactService {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
 
     return sequelize.transaction(async (transaction) => {
-      await requirePropertyPermission(
+      await requirePropertyPermission({
         userId,
-        normalizedPropertyId,
-        CONTRIBUTOR_PERMISSION_LEVELS,
-        { transaction }
-      );
+        propertyId: normalizedPropertyId,
+        permission: "contribute",
+        transaction,
+      });
 
       const factPayload = normalizeFactPayload(payload);
       let evidenceSourceId =
@@ -532,7 +500,7 @@ class PropertyFactService {
         { transaction }
       );
 
-      await recordPilotEventSilently(
+      await PilotAnalyticsService.recordEventSilently(
         {
           eventName: "fact_created",
           userId,

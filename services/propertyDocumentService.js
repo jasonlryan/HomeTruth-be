@@ -1,4 +1,4 @@
-const hasCurrentReadPermission = require("./propertyReadPermission");
+const { propertyAccess } = require("./propertyAccess");
 const {
   PropertyDocument,
   PropertyPerson,
@@ -6,8 +6,6 @@ const {
 } = require("../models");
 const PilotAnalyticsService = require("./pilotAnalyticsService");
 
-const CONTRIBUTOR_PERMISSION_LEVELS = new Set(["contribute", "manage", "admin"]);
-const READ_PERMISSION_LEVELS = new Set(["read", "contribute", "manage", "admin"]);
 const RELEVANCE_VALUES = new Set([
   "primary",
   "evidence",
@@ -92,63 +90,34 @@ const toPropertyDocumentResponse = (link, document) => ({
   document: document ? toUserDocumentResponse(document) : null,
 });
 
-const recordPilotEventSilently = async (payload, options = {}) => {
-  try {
-    return await PilotAnalyticsService.recordEvent(payload, options);
-  } catch (error) {
-    console.error("Pilot event capture failed:", error.message);
-    return null;
-  }
-};
-
-const getActiveRelationship = async (userId, propertyId, options = {}) =>
-  PropertyPerson.findOne({
-    where: {
-      property_id: propertyId,
-      user_id: userId,
-      relationship_status: "active",
-    },
-    transaction: options.transaction,
-  });
-
-const requirePropertyPermission = async (
-  userId,
-  propertyId,
-  allowedPermissionLevels,
-  options = {}
-) => {
-  const relationship = await getActiveRelationship(userId, propertyId, options);
-  if (!hasCurrentReadPermission(relationship)) {
-    throw new PropertyDocumentError("Property record not found", 404);
-  }
-
-  if (!allowedPermissionLevels.has(relationship.permission_level)) {
-    throw new PropertyDocumentError(
-      "You do not have permission to link documents to this property",
-      403
-    );
-  }
-
-  return relationship;
-};
+const requirePropertyPermission = propertyAccess(
+  PropertyPerson,
+  PropertyDocumentError,
+  "You do not have permission to link documents to this property"
+);
 
 class PropertyDocumentService {
   static async assertCanLinkToProperty(userId, propertyId, payload = {}, options = {}) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     normalizeLinkPayload(payload);
-    await requirePropertyPermission(
+    await requirePropertyPermission({
       userId,
-      normalizedPropertyId,
-      CONTRIBUTOR_PERMISSION_LEVELS,
-      options
-    );
+      propertyId: normalizedPropertyId,
+      permission: "contribute",
+      transaction: options.transaction,
+    });
     return normalizedPropertyId;
   }
 
   static async listLinkedDocumentsForProperty(propertyId, options = {}) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
     if (!options.userId) throw new PropertyDocumentError("Property record not found", 404);
-    await requirePropertyPermission(options.userId, normalizedPropertyId, READ_PERMISSION_LEVELS, options);
+    await requirePropertyPermission({
+      userId: options.userId,
+      propertyId: normalizedPropertyId,
+      permission: "read",
+      transaction: options.transaction,
+    });
     const links = await PropertyDocument.findAll({
       where: {
         property_id: normalizedPropertyId,
@@ -186,7 +155,11 @@ class PropertyDocumentService {
   // Recheck read permission while selecting only candidate links for vector retrieval.
   static async listAccessibleDocumentIds(userId, propertyId, documentIds) {
     const normalizedPropertyId = toIntegerId(propertyId, "propertyId");
-    await requirePropertyPermission(userId, normalizedPropertyId, READ_PERMISSION_LEVELS);
+    await requirePropertyPermission({
+      userId,
+      propertyId: normalizedPropertyId,
+      permission: "read",
+    });
     if (!documentIds.length) return [];
     const links = await PropertyDocument.findAll({
       where: {
@@ -210,12 +183,12 @@ class PropertyDocumentService {
     const normalizedDocumentId = toIntegerId(userDocumentId, "documentId");
     const linkPayload = normalizeLinkPayload(payload);
 
-    await requirePropertyPermission(
+    await requirePropertyPermission({
       userId,
-      normalizedPropertyId,
-      CONTRIBUTOR_PERMISSION_LEVELS,
-      options
-    );
+      propertyId: normalizedPropertyId,
+      permission: "contribute",
+      transaction: options.transaction,
+    });
 
     const document = await UserDocument.findOne({
       where: {
@@ -256,7 +229,7 @@ class PropertyDocumentService {
       { transaction: options.transaction }
     );
 
-    await recordPilotEventSilently(
+    await PilotAnalyticsService.recordEventSilently(
       {
         eventName: "document_linked",
         userId,
