@@ -1,6 +1,18 @@
 const PrivacySettings = require('../../models/privacySettings');
 const User = require('../../models/User');
 
+const userSettings = require('../../services/userSettings');
+const defaults = {
+    enableBehaviorBasedPersonalization: true,
+    useChatHistoryToRefineInsights: true,
+    optOutOfAttitudinalProfiling: false,
+    gdprDataCollectionConsent: true,
+    allowAnonymousUsageAnalytics: true,
+    disableDocumentRetention: false,
+    documentRetentionPeriod: 90
+};
+const store = userSettings(PrivacySettings, defaults);
+
 class PrivacySettingsController {
     
     // Get privacy settings for a user
@@ -15,27 +27,12 @@ class PrivacySettingsController {
 
             const user_id = req.user.id;
             
-            let settings = await PrivacySettings.findOne({
-                where: { user_id },
+            const settings = await store.read(user_id, {
                 include: [{
                     model: User,
                     attributes: ['id', 'first_name', 'last_name', 'email', 'role']
                 }]
             });
-
-            // If no settings exist, create default settings
-            if (!settings) {
-                settings = await PrivacySettings.create({
-                    user_id,
-                    enableBehaviorBasedPersonalization: true,
-                    useChatHistoryToRefineInsights: true,
-                    optOutOfAttitudinalProfiling: false,
-                    gdprDataCollectionConsent: true,
-                    allowAnonymousUsageAnalytics: true,
-                    disableDocumentRetention: false,
-                    documentRetentionPeriod: 90
-                });
-            }
 
             res.status(200).json({
                 success: true,
@@ -65,15 +62,7 @@ class PrivacySettingsController {
             const updateData = req.body;
 
             // Validate update data
-            const validSettings = [
-                'enableBehaviorBasedPersonalization',
-                'useChatHistoryToRefineInsights',
-                'optOutOfAttitudinalProfiling',
-                'gdprDataCollectionConsent',
-                'allowAnonymousUsageAnalytics',
-                'disableDocumentRetention',
-                'documentRetentionPeriod'
-            ];
+            const validSettings = Object.keys(defaults);
 
             const filteredUpdateData = {};
             for (const [key, value] of Object.entries(updateData)) {
@@ -107,42 +96,11 @@ class PrivacySettingsController {
                 });
             }
 
-            // Try to update existing settings
-            const [updatedRowsCount] = await PrivacySettings.update(
-                filteredUpdateData,
-                { where: { user_id } }
-            );
-
-            if (updatedRowsCount === 0) {
-                // Create new settings if none exist
-                const newSettings = await PrivacySettings.create({
-                    user_id,
-                    enableBehaviorBasedPersonalization: true,
-                    useChatHistoryToRefineInsights: true,
-                    optOutOfAttitudinalProfiling: false,
-                    gdprDataCollectionConsent: true,
-                    allowAnonymousUsageAnalytics: true,
-                    disableDocumentRetention: false,
-                    documentRetentionPeriod: 90,
-                    ...filteredUpdateData
-                });
-                
-                return res.status(201).json({
-                    success: true,
-                    message: 'Privacy settings created',
-                    data: newSettings
-                });
-            }
-
-            // Fetch updated settings
-            const updatedSettings = await PrivacySettings.findOne({
-                where: { user_id }
-            });
-
-            res.status(200).json({
+            const { created, data } = await store.save(user_id, filteredUpdateData);
+            return res.status(created ? 201 : 200).json({
                 success: true,
-                message: 'Privacy settings updated successfully',
-                data: updatedSettings
+                message: created ? 'Privacy settings created' : 'Privacy settings updated successfully',
+                data
             });
         } catch (error) {
             console.error('Error updating privacy settings:', error);
@@ -168,15 +126,7 @@ class PrivacySettingsController {
             const { setting_name } = req.params;
             const { value } = req.body;
 
-            const validSettings = [
-                'enableBehaviorBasedPersonalization',
-                'useChatHistoryToRefineInsights',
-                'optOutOfAttitudinalProfiling',
-                'gdprDataCollectionConsent',
-                'allowAnonymousUsageAnalytics',
-                'disableDocumentRetention',
-                'documentRetentionPeriod'
-            ];
+            const validSettings = Object.keys(defaults);
 
             if (!validSettings.includes(setting_name)) {
                 return res.status(400).json({
@@ -203,42 +153,11 @@ class PrivacySettingsController {
                 }
             }
 
-            const [updatedRowsCount] = await PrivacySettings.update(
-                { [setting_name]: value },
-                { where: { user_id } }
-            );
-
-            if (updatedRowsCount === 0) {
-                // Create default settings with the specific update
-                const defaultSettings = {
-                    user_id,
-                    enableBehaviorBasedPersonalization: true,
-                    useChatHistoryToRefineInsights: true,
-                    optOutOfAttitudinalProfiling: false,
-                    gdprDataCollectionConsent: true,
-                    allowAnonymousUsageAnalytics: true,
-                    disableDocumentRetention: false,
-                    documentRetentionPeriod: 90,
-                    [setting_name]: value
-                };
-
-                const newSettings = await PrivacySettings.create(defaultSettings);
-                
-                return res.status(201).json({
-                    success: true,
-                    message: 'Privacy settings created with updated setting',
-                    data: newSettings
-                });
-            }
-
-            const updatedSettings = await PrivacySettings.findOne({
-                where: { user_id }
-            });
-
-            res.status(200).json({
+            const { created, data } = await store.save(user_id, { [setting_name]: value });
+            return res.status(created ? 201 : 200).json({
                 success: true,
-                message: `${setting_name} updated successfully`,
-                data: updatedSettings
+                message: created ? 'Privacy settings created with updated setting' : `${setting_name} updated successfully`,
+                data
             });
         } catch (error) {
             console.error('Error updating privacy setting:', error);
@@ -360,42 +279,11 @@ class PrivacySettingsController {
 
             const user_id = req.user.id;
 
-            const defaultSettings = {
-                enableBehaviorBasedPersonalization: true,
-                useChatHistoryToRefineInsights: true,
-                optOutOfAttitudinalProfiling: false,
-                gdprDataCollectionConsent: true,
-                allowAnonymousUsageAnalytics: true,
-                disableDocumentRetention: false,
-                documentRetentionPeriod: 90
-            };
-
-            const [updatedRowsCount] = await PrivacySettings.update(
-                defaultSettings,
-                { where: { user_id } }
-            );
-
-            if (updatedRowsCount === 0) {
-                const newSettings = await PrivacySettings.create({
-                    user_id,
-                    ...defaultSettings
-                });
-                
-                return res.status(201).json({
-                    success: true,
-                    message: 'Default privacy settings created',
-                    data: newSettings
-                });
-            }
-
-            const updatedSettings = await PrivacySettings.findOne({
-                where: { user_id }
-            });
-
-            res.status(200).json({
+            const { created, data } = await store.save(user_id);
+            return res.status(created ? 201 : 200).json({
                 success: true,
-                message: 'Privacy settings reset to defaults',
-                data: updatedSettings
+                message: created ? 'Default privacy settings created' : 'Privacy settings reset to defaults',
+                data
             });
         } catch (error) {
             console.error('Error resetting privacy settings:', error);

@@ -23,7 +23,7 @@ function harness() {
   delete require.cache[filename]; const original = Module._load;
   Module._load = function(name, parent, isMain) { if (parent?.filename === filename && name === '../models') return models; return original.call(this, name, parent, isMain); };
   let service; try { service = require(filename); } finally { Module._load = original; }
-  return { events, queries, service, async metrics() { return (await service.getCohortReport({ period: 'all' })).reports[0].metrics; } };
+  return { events, queries, service, models, async metrics() { return (await service.getCohortReport({ period: 'all' })).reports[0].metrics; } };
 }
 test('comment-only feedback remains participation, with no fabricated zero rating', async () => {
   const h = harness(); await h.service.recordFeedback(1, { comment: 'Useful explanation' });
@@ -61,4 +61,23 @@ test('best-effort events forward the original context and isolate failure', asyn
   record.mock.mockImplementation(async () => { throw new Error('offline'); });
   t.mock.method(console, 'error', () => {});
   assert.equal(await service.recordEventSilently(payload, options), null);
+});
+test('cohort selection tries the home first, falling back only on a miss in the same transaction', async () => {
+  for (const match of [true, false]) {
+    const { models, service } = harness();
+    const calls = [], transaction = {};
+    const lookup = models.CohortMember.findOne;
+    models.CohortMember.findOne = options => {
+      calls.push(options);
+      return match || !options.where.property_id ? lookup() : null;
+    };
+    await service.recordEvent({ eventName:'user_feedback_submitted', userId:1, propertyId:2 },{transaction});
+    const scoped = {user_id:1,property_id:2};
+    assert.deepEqual(calls.map(c => c.where),match ? [scoped] : [scoped,{user_id:1}]);
+    for (const call of calls) {
+      assert.equal(call.transaction,transaction);
+      assert.deepEqual(call.order,[['updatedAt','DESC']]);
+      assert.equal(call.include[0].required,true);
+    }
+  }
 });

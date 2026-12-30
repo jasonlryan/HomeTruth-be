@@ -4,6 +4,17 @@ const bcrypt = require("bcryptjs"); // Changed from bcrypt to bcryptjs
 const emailService = require('../../services/emailService');
 const env = require('./../../config/env');
 
+const publicUser = user => ({
+    id: user.id,
+    first_name: user.first_name,
+    last_name: user.last_name,
+    email: user.email,
+    role: user.role,
+    is_verified: user.is_verified,
+    home_address: user.home_address,
+    created_at: user.created_at
+});
+
 const register = async (req, res) => {
   try {
     const { email, password, first_name, last_name, home_address } = req.body;
@@ -20,16 +31,7 @@ const register = async (req, res) => {
     });
 
     // Get user data without password for response
-    const userData = {
-      id: user.id,
-      first_name: user.first_name,
-      last_name: user.last_name,
-      email: user.email,
-      role: user.role,
-      is_verified: user.is_verified,
-      home_address: user.home_address,
-      created_at: user.created_at
-    };
+    const userData = publicUser(user);
 
     // Send welcome email to the user
     try {
@@ -101,17 +103,7 @@ const login = async (req, res) => {
     );
 
     // Get user data without password
-    const userData = {
-      id: user.id,
-      first_name: user.first_name,
-      last_name: user.last_name,
-      email: user.email,
-      role: user.role,
-      is_verified: user.is_verified,
-      home_address: user.home_address,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    const userData = { ...publicUser(user), updated_at: user.updated_at };
 
     // Return success response
     return res.status(200).json({
@@ -160,17 +152,7 @@ const updateUser = async (req, res) => {
     await user.update(updateData);
 
     // Get updated user data without password
-    const userData = {
-      id: user.id,
-      first_name: user.first_name,
-      last_name: user.last_name,
-      email: user.email,
-      role: user.role,
-      is_verified: user.is_verified,
-      home_address: user.home_address,
-      created_at: user.created_at,
-      // updated_at: user.updated_at
-    };
+    const userData = publicUser(user);
 
     return res.status(200).json({
       message: "User updated successfully",
@@ -430,17 +412,7 @@ const adminLogin = async (req, res) => {
     );
 
     // Get user data without password
-    const userData = {
-      id: user.id,
-      first_name: user.first_name,
-      last_name: user.last_name,
-      email: user.email,
-      role: user.role,
-      is_verified: user.is_verified,
-      home_address: user.home_address,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    const userData = { ...publicUser(user), updated_at: user.updated_at };
 
     // Return success response
     return res.status(200).json({
