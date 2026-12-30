@@ -142,12 +142,12 @@ class EmailService {
   // HTML template for password reset
   getPasswordResetHTML(userName, resetUrl) {
     return `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+      <div style="font-family: Inter, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="text-align: center; margin-bottom: 30px;">
-          <h1 style="color: #333; margin: 0;">${ env.appName || 'Your App'}</h1>
+          <h1 style="font-family: Cabin, Arial, sans-serif; font-weight: 400; color: #333; margin: 0;">${ env.appName || 'Your App'}</h1>
         </div>
         
-        <h2 style="color: #333;">Password Reset Request</h2>
+        <h2 style="font-family: Cabin, Arial, sans-serif; font-weight: 400; color: #333;">Password Reset Request</h2>
         <p>Hello ${userName},</p>
         <p>We received a request to reset your password. If this was you, click the button below to reset your password:</p>
         
@@ -155,7 +155,7 @@ class EmailService {
           <a href="${resetUrl}" 
              style="background-color: #007bff; color: white; padding: 12px 30px; 
                     text-decoration: none; border-radius: 5px; display: inline-block;
-                    font-weight: bold;">
+                    font-weight: 600;">
             Reset Password
           </a>
         </div>
@@ -165,7 +165,7 @@ class EmailService {
         
         <div style="margin-top: 30px; padding: 15px; background-color: #fff3cd; border: 1px solid #ffeaa7; border-radius: 5px;">
           <p style="margin: 0; font-size: 14px; color: #856404;">
-            <strong>⚠️ Security Notice:</strong><br>
+            <strong style="font-weight: 600;">⚠️ Security Notice:</strong><br>
             • This link will expire in 1 hour<br>
             • If you didn't request this reset, please ignore this email<br>
             • Your password will remain unchanged until you create a new one
@@ -204,12 +204,12 @@ ${ env.appName || 'Your App'}
   // HTML template for welcome email
   getWelcomeHTML(userName) {
     return `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+      <div style="font-family: Inter, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="text-align: center; margin-bottom: 30px;">
-          <h1 style="color: #333; margin: 0;">${ env.appName || 'Your App'}</h1>
+          <h1 style="font-family: Cabin, Arial, sans-serif; font-weight: 400; color: #333; margin: 0;">${ env.appName || 'Your App'}</h1>
         </div>
         
-        <h2 style="color: #28a745;">Welcome to our platform!</h2>
+        <h2 style="font-family: Cabin, Arial, sans-serif; font-weight: 400; color: #28a745;">Welcome to our platform!</h2>
         <p>Hello ${userName},</p>
         <p>Thank you for joining us! We're excited to have you on board.</p>
         
@@ -217,7 +217,7 @@ ${ env.appName || 'Your App'}
           <a href="${env.frontEndUrl || 'http://localhost:3000'}/dashboard" 
              style="background-color: #28a745; color: white; padding: 12px 30px; 
                     text-decoration: none; border-radius: 5px; display: inline-block;
-                    font-weight: bold;">
+                    font-weight: 600;">
             Get Started
           </a>
         </div>
@@ -304,17 +304,17 @@ ${ env.appName || 'Your App'} Team
   // HTML template for waitlist confirmation
   getWaitlistConfirmationHTML() {
     return `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+      <div style="font-family: Inter, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="text-align: center; margin-bottom: 30px;">
-          <h1 style="color: #333; margin: 0;">${env.appName || 'HomeTruth'}</h1>
+          <h1 style="font-family: Cabin, Arial, sans-serif; font-weight: 400; color: #333; margin: 0;">${env.appName || 'HomeTruth'}</h1>
         </div>
         
-        <h2 style="color: #28a745; text-align: center;">🎉 You're on the Waitlist!</h2>
+        <h2 style="font-family: Cabin, Arial, sans-serif; font-weight: 400; color: #28a745; text-align: center;">🎉 You're on the Waitlist!</h2>
         <p>Thank you for joining the HomeTruth waitlist!</p>
         <p>We're thrilled to have you with us. You'll be among the first to know when we launch and get early access to all our amazing features.</p>
         
         <div style="background-color: #f8f9fa; padding: 20px; border-radius: 8px; margin: 30px 0;">
-          <h3 style="color: #333; margin-top: 0;">What's Next?</h3>
+          <h3 style="font-family: Cabin, Arial, sans-serif; font-weight: 400; color: #333; margin-top: 0;">What's Next?</h3>
           <ul style="color: #555; line-height: 1.8;">
             <li>We'll keep you updated on our progress</li>
             <li>You'll receive early access when we launch</li>
@@ -323,7 +323,7 @@ ${ env.appName || 'Your App'} Team
         </div>
         
         <p style="text-align: center; margin: 30px 0;">
-          <strong>We'll be in touch soon!</strong>
+          <strong style="font-weight: 600;">We'll be in touch soon!</strong>
         </p>
         
         <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; color: #999; text-align: center;">
