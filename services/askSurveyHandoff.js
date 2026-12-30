@@ -24,7 +24,4 @@ function offerForStoredReply(chat) {
 function storedReply(chat) {
   return chat.action?.actionId === actionId ? signedInReply : chat.assistantReply;
 }
-function isTopicalRequest(message) {
-  return /\b(?:about|regarding|concerning|on the|roof|damp|subsidence|cracks|electrics|asbestos)\b/i.test(message);
-}
-module.exports = {actionId, reply, signedInReply, storedReply, isSurveyRequest, isTopicalRequest, isFindingsRequest, actionForRequest, offerForStoredReply};
+module.exports = {actionId, reply, signedInReply, storedReply, isSurveyRequest, isFindingsRequest, actionForRequest, offerForStoredReply};

@@ -12,7 +12,8 @@
     "db:migrate:status": "sequelize-cli db:migrate:status",
     "db:migrate:undo": "sequelize-cli db:migrate:undo",
     "db:migrate:undo:all": "sequelize-cli db:migrate:undo:all",
-    "kb:load-docs": "node scripts/loadKnowledgeBaseFromDocs.js"
+    "kb:load-docs": "node scripts/loadKnowledgeBaseFromDocs.js",
+    "check:ontology": "node scripts/check-ontology.cjs"
   },
   "author": "",
   "license": "ISC",
@@ -33,7 +34,6 @@
     "multer": "^1.4.5-lts.1",
     "mysql2": "^3.14.1",
     "node-cron": "^4.2.0",
-    "nodemailer": "^7.0.3",
     "nodemon": "^3.1.10",
     "openai": "^4.85.4",
     "pdf-parse": "^1.1.1",
