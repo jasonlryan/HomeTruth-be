@@ -20,6 +20,7 @@ router.get('/documents', auth, documentController.getUserDocuments);
 router.get('/documents/:documentId', auth, documentController.getDocumentInfo);
 
 // Preview document content
+router.get('/documents/:documentId/download', auth, checkRole(['admin']), documentController.downloadText);
 router.get('/documents/:documentId/preview', auth, documentController.previewDocument);
 
 // Delete a document

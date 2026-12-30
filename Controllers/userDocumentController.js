@@ -362,73 +362,6 @@ class UserDocumentController {
     }
 
     /**
-     * Get document preview (file content)
-     */
-    static async getDocumentPreview(req, res) {
-        try {
-            const { id } = req.params;
-
-            const document = await UserDocument.findOne({
-                where: {
-                    id: id,
-                    user_id: req.user.id,
-                    is_active: true
-                }
-            });
-
-            if (!document) {
-                return res.status(404).json({
-                    success: false,
-                    message: 'Document not found'
-                });
-            }
-
-            // Check if file exists
-            if (!fs.existsSync(document.file_path)) {
-                return res.status(404).json({
-                    success: false,
-                    message: 'File not found on server'
-                });
-            }
-
-            // Set appropriate headers based on file type
-            const fileExt = path.extname(document.file_path).toLowerCase();
-            let contentType = 'application/octet-stream';
-
-            switch (fileExt) {
-                case '.pdf':
-                    contentType = 'application/pdf';
-                    break;
-                case '.docx':
-                    contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-                    break;
-                case '.jpg':
-                case '.jpeg':
-                    contentType = 'image/jpeg';
-                    break;
-                case '.png':
-                    contentType = 'image/png';
-                    break;
-            }
-
-            res.setHeader('Content-Type', contentType);
-            res.setHeader('Content-Disposition', `inline; filename="${document.name}"`);
-
-            // Stream the file
-            const fileStream = fs.createReadStream(document.file_path);
-            fileStream.pipe(res);
-
-        } catch (error) {
-            console.error('Document preview error:', error);
-            res.status(500).json({
-                success: false,
-                message: 'Error generating document preview',
-                error: error.message
-            });
-        }
-    }
-
-    /**
      * Delete document
      */
     static async deleteDocument(req, res) {
@@ -741,15 +674,32 @@ class UserDocumentController {
                 });
             }
 
-            // Get file stats
-            const stats = fs.statSync(document.file_path);
-            const fileSizeInBytes = stats.size;
-            const fileSizeInMB = (fileSizeInBytes / (1024 * 1024)).toFixed(2);
+            const size = fs.statSync(document.file_path).size;
+            const respond = (preview_type, preview_content, extra = {}) => res.json({
+                success: true,
+                data: {
+                    id: document.id,
+                    name: document.name,
+                    file_type: document.file_type,
+                    file_size: (size / (1024 * 1024)).toFixed(2) + ' MB',
+                    status: document.status,
+                    doc_type: document.doc_type,
+                    category: document.category,
+                    tags: document.tags,
+                    extracted_date: document.extracted_date,
+                    expiry_date: document.expiry_date,
+                    chunks_count: document.chunks_count,
+                    created_at: document.created_at,
+                    updated_at: document.updated_at,
+                    preview_type,
+                    preview_content,
+                    has_full_content: Boolean(document.text_content),
+                    ...extra,
+                }
+            });
 
-            // For PDF files, return first page as image
             if (document.file_type === '.pdf') {
                 try {
-                    // Convert first page of PDF to image using pdf2pic
                     const convert = fromPath(document.file_path, {
                         density: 100,
                         saveFilename: `preview_${document.id}_${Date.now()}`,
@@ -758,172 +708,36 @@ class UserDocumentController {
                         width: 800,
                         height: 1200
                     });
-
                     const result = await convert(1, { responseType: 'base64' });
-                    
-                    if (result && result.base64) {
-                        return res.json({
-                            success: true,
-                            data: {
-                                id: document.id,
-                                name: document.name,
-                                file_type: document.file_type,
-                                file_size: fileSizeInMB + ' MB',
-                                status: document.status,
-                                doc_type: document.doc_type,
-                                category: document.category,
-                                tags: document.tags,
-                                extracted_date: document.extracted_date,
-                                expiry_date: document.expiry_date,
-                                preview_type: 'image',
-                                preview_image: `data:image/png;base64,${result.base64}`,
-                                preview_content: 'First page of PDF document',
-                                has_full_content: document.text_content ? true : false,
-                                chunks_count: document.chunks_count,
-                                created_at: document.created_at,
-                                updated_at: document.updated_at
-                            }
+                    if (result?.base64) {
+                        return respond('image', 'First page of PDF document', {
+                            preview_image: `data:image/png;base64,${result.base64}`,
                         });
-                    } else {
-                        throw new Error('No image data returned from PDF conversion');
                     }
-
                 } catch (error) {
-                    console.error('PDF preview error:', error);
-                    // Fallback to text content if image conversion fails
-                    let previewContent = '';
-                    
-                    if (document.text_content) {
-                        previewContent = document.text_content.length > 2000 
-                            ? document.text_content.substring(0, 2000) + '...' 
-                            : document.text_content;
-                    } else {
-                        try {
-                            const extractedText = await DocumentProcessor.processFile(document.file_path);
-                            previewContent = extractedText.length > 2000 
-                                ? extractedText.substring(0, 2000) + '...' 
-                                : extractedText;
-                        } catch (extractError) {
-                            previewContent = 'Preview not available for this PDF file.';
-                        }
-                    }
-
-                    return res.json({
-                        success: true,
-                        data: {
-                            id: document.id,
-                            name: document.name,
-                            file_type: document.file_type,
-                            file_size: fileSizeInMB + ' MB',
-                            status: document.status,
-                            doc_type: document.doc_type,
-                            category: document.category,
-                            tags: document.tags,
-                            extracted_date: document.extracted_date,
-                            expiry_date: document.expiry_date,
-                            preview_type: 'text',
-                            preview_content: previewContent,
-                            has_full_content: document.text_content ? true : false,
-                            chunks_count: document.chunks_count,
-                            created_at: document.created_at,
-                            updated_at: document.updated_at
-                        }
-                    });
+                    console.error('PDF preview error:', error.message);
                 }
             }
 
-            // For text files, return the content
-            if (document.file_type === '.txt' || document.file_type === '.docx') {
-                let previewContent = '';
-                
-                if (document.text_content) {
-                    // Use stored text content for preview
-                    previewContent = document.text_content.length > 2000 
-                        ? document.text_content.substring(0, 2000) + '...' 
-                        : document.text_content;
-                } else {
-                    // Try to extract text for preview
-                    try {
-                        const extractedText = await DocumentProcessor.processFile(document.file_path);
-                        previewContent = extractedText.length > 2000 
-                            ? extractedText.substring(0, 2000) + '...' 
-                            : extractedText;
-                    } catch (error) {
-                        previewContent = 'Preview not available for this file type.';
+            if (['.pdf', '.txt', '.docx'].includes(document.file_type)) {
+                try {
+                    const text = document.text_content || await DocumentProcessor.processFile(document.file_path);
+                    if (text) {
+                        const truncated = text.length > 2000;
+                        return respond('text', truncated ? text.slice(0, 2000) + '...' : text, {
+                            has_more_content: truncated,
+                            full_content_length: text.length,
+                        });
                     }
+                } catch (error) {
+                    console.error('Preview extraction failed:', error.message);
                 }
-
-                return res.json({
-                    success: true,
-                    data: {
-                        id: document.id,
-                        name: document.name,
-                        file_type: document.file_type,
-                        file_size: fileSizeInMB + ' MB',
-                        status: document.status,
-                        doc_type: document.doc_type,
-                        category: document.category,
-                        tags: document.tags,
-                        extracted_date: document.extracted_date,
-                        expiry_date: document.expiry_date,
-                        preview_type: 'text',
-                        preview_content: previewContent,
-                        has_full_content: document.text_content ? true : false,
-                        chunks_count: document.chunks_count,
-                        created_at: document.created_at,
-                        updated_at: document.updated_at
-                    }
-                });
+                return respond('text', 'Preview not available for this file type.', { has_full_content: false });
             }
-
-            // For image files, return metadata only
             if (['.jpg', '.jpeg', '.png'].includes(document.file_type)) {
-                return res.json({
-                    success: true,
-                    data: {
-                        id: document.id,
-                        name: document.name,
-                        file_type: document.file_type,
-                        file_size: fileSizeInMB + ' MB',
-                        status: document.status,
-                        doc_type: document.doc_type,
-                        category: document.category,
-                        tags: document.tags,
-                        extracted_date: document.extracted_date,
-                        expiry_date: document.expiry_date,
-                        preview_type: 'image',
-                        preview_content: '[IMAGE FILE] - Preview not available for image files. Use PDF or DOCX files for text-based document analysis.',
-                        has_full_content: false,
-                        chunks_count: document.chunks_count,
-                        created_at: document.created_at,
-                        updated_at: document.updated_at
-                    }
-                });
+                return respond('image', '[IMAGE FILE] - Preview not available for image files. Use PDF or DOCX files for text-based document analysis.', { has_full_content: false });
             }
-
-            // For other file types
-            return res.json({
-                success: true,
-                data: {
-                    id: document.id,
-                    name: document.name,
-                    file_type: document.file_type,
-                    file_size: fileSizeInMB + ' MB',
-                    status: document.status,
-                    doc_type: document.doc_type,
-                    category: document.category,
-                    tags: document.tags,
-                    extracted_date: document.extracted_date,
-                    expiry_date: document.expiry_date,
-                    preview_type: 'none',
-                    preview_content: 'Preview not available for this file type.',
-                    has_full_content: false,
-                    chunks_count: document.chunks_count,
-                    created_at: document.created_at,
-                    updated_at: document.updated_at
-                }
-            });
-
+            return respond('none', 'Preview not available for this file type.', { has_full_content: false });
         } catch (error) {
             console.error('Get document preview error:', error);
             res.status(500).json({

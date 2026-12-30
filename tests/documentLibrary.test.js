@@ -30,6 +30,9 @@ test('search shared sources before counting and paginating', { skip: !process.en
   for (const model of [Document, User, UserDocument]) await model.sync();
   const app = express();
   app.use('/api/documents', require('../routes/documentRoutes'));
+  let renderImage = true;
+  t.mock.method(require('pdf2pic'), 'fromPath', () => async () => renderImage ? { base64: 'YQ==' } : {});
+  app.use('/api/user-documents', require('../routes/userDocumentRoutes'));
   const server = app.listen(0, '127.0.0.1');
   await require('node:events').once(server, 'listening');
   t.after(() => server.close());
@@ -42,7 +45,7 @@ test('search shared sources before counting and paginating', { skip: !process.en
     await owner.destroy();
   });
   t.after(() => User.sequelize.close());
-  await UserDocument.create({ user_id: owner.id, name: 'HiddenOnly Boiler', file_path: 'fixture', file_type: 'pdf', file_size: 2 });
+  const privateDoc = await UserDocument.create({ user_id: owner.id, name: 'HiddenOnly Boiler', file_path: 'fixture', file_type: 'pdf', file_size: 2 });
   const rows = await Document.bulkCreate(Array.from({ length: 25 }, (_, i) => ({
     sessionId, filename: 'fixture.pdf', originalName: 'guide.pdf', fileType: '.pdf', fileSize: 1,
     title: i < 12 ? 'Boiler' : 'Roof', processedAt: new Date('2026-01-01'),
@@ -71,6 +74,29 @@ test('search shared sources before counting and paginating', { skip: !process.en
   });
   const member = jwt.sign({ id: owner.id + 1, role: 'user' }, process.env.JWT_SECRET);
   const text = 'Résumé — guidance\n'.repeat(120);
+  const privatePath = '/api/user-documents/' + privateDoc.id + '/preview';
+  assert.equal((await get(privatePath)).status, 404); // missing file
+  const fs = require('node:fs');
+  const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'ht-private-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = require('node:path').join(dir, 'fixture.pdf');
+  fs.writeFileSync(file, 'fixture');
+  await privateDoc.update({ file_path: file, file_type: '.pdf', text_content: text });
+  assert.equal((await get(privatePath, null)).status, 401);
+  assert.equal((await get(privatePath, member)).status, 404);
+  const readPreview = async () => (await (await get(privatePath)).json()).data;
+  assert.equal((await readPreview()).preview_image, 'data:image/png;base64,YQ==');
+  renderImage = false;
+  const fallbackText = await readPreview();
+  assert.equal(fallbackText.preview_content, text.slice(0, 2000) + '...');
+  assert.equal(fallbackText.has_more_content, true);
+  assert.equal(fallbackText.has_full_content, true);
+  await privateDoc.update({ file_type: '.docx', text_content: 'short' });
+  assert.equal((await readPreview()).has_more_content, false);
+  await privateDoc.update({ file_type: '.jpg', text_content: null });
+  assert.equal((await readPreview()).has_full_content, false);
+  await privateDoc.update({ is_active: false });
+  assert.equal((await get(privatePath)).status, 404);
   const item = '/api/documents/documents/' + rows[0].id;
   await rows[0].update({ textContent: text });
   const detail = (await (await get(item)).json()).data;
@@ -104,7 +130,7 @@ test('search shared sources before counting and paginating', { skip: !process.en
     await rows[0].update({ fileType, entryMethod });
     assert.equal(await (await get(download)).text(), text);
   }
-  assert.equal(last.documents.at(-1).id, rows[0].id);
+  await rows[0].update({ fileType: ".pdf", entryMethod: "file_upload" });  assert.equal(last.documents.at(-1).id, rows[0].id);
   for (const value of ['  WiNter ', 'doc-unique', 'PIPEwork', "owner's", 'example.invalid',
     'stored-file', 'original-file', '%', '_', '50%!_']) {
     const data = await list(value);

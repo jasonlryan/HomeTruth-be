@@ -1,3 +1,4 @@
+const { documentMetadata, listEntry } = require('../services/documentMetadata');
 const { libraryUpload } = require('../utils/documentUpload');
 const path = require('path');
 const fs = require('fs');
@@ -177,81 +178,11 @@ const documentController = {
       const page = offset / limit + 1;
       const { count, rows: documents } = await Document.findAndCountAll({
         ...query,
-        attributes: ['id', 'sessionId', 'title', 'filename', 'originalName', 'fileType', 'fileSize', 'chunksCount', 'category', 'priority', 'source', 'tags', 'entryMethod', 'url', 'processedAt', 'createdAt', 'documentId']
+        attributes: ['id', 'sessionId', 'title', 'filename', 'originalName', 'fileType', 'fileSize', 'chunksCount', 'category', 'priority', 'source', 'tags', 'entryMethod', 'url', 'processedAt', 'createdAt', 'documentId',
+          [sequelize.fn('CHAR_LENGTH', sequelize.col('textContent')), 'text_length']]
       });
 
-      // Format documents for UI display
-      const formattedDocuments = documents.map(doc => {
-        // Extract domain from URL
-        let sourceDomain = '';
-        if (doc.url) {
-          try {
-            const urlObj = new URL(doc.url);
-            sourceDomain = urlObj.hostname.replace('www.', '');
-          } catch {
-            sourceDomain = doc.source || '';
-          }
-        } else if (doc.source) {
-          sourceDomain = doc.source;
-        }
-
-        // Format file type (e.g., "text/html", "application/pdf")
-        const fileTypeMap = {
-          '.pdf': 'application/pdf',
-          '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          '.doc': 'application/msword',
-          '.txt': 'text/plain',
-          '.html': 'text/html',
-          '.htm': 'text/html'
-        };
-        const mimeType = fileTypeMap[doc.fileType?.toLowerCase()] || doc.fileType || 'text/plain';
-
-        // Format date/time
-        const formattedDate = doc.processedAt 
-          ? new Date(doc.processedAt).toLocaleString('en-US', {
-              month: '2-digit',
-              day: '2-digit',
-              year: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-              hour12: true
-            })
-          : null;
-
-        // Generate document hash (using sessionId or create hash from id)
-        const crypto = require('crypto');
-        const documentHash = doc.sessionId 
-          ? crypto.createHash('sha256').update(doc.sessionId + doc.id.toString()).digest('hex')
-          : crypto.createHash('sha256').update(doc.id.toString()).digest('hex');
-
-        return {
-          id: doc.id,
-          document_hash: documentHash,
-          session_id: doc.sessionId,
-          document_id: doc.documentId,
-          title: doc.title || doc.originalName || 'Untitled',
-          chunks_count: doc.chunksCount || 0,
-          url: doc.url || null,
-          source_url: sourceDomain,
-          source: doc.source || null,
-          file_type: mimeType,
-          file_extension: doc.fileType || '',
-          file_size: doc.fileSize || 0,
-          category: doc.category || null,
-          priority: doc.priority || 'Normal',
-          tags: Array.isArray(doc.tags) ? doc.tags : (doc.tags ? [doc.tags] : []),
-          entry_method: doc.entryMethod || 'unknown',
-          processed_at: formattedDate,
-          processed_at_raw: doc.processedAt,
-          created_at: doc.createdAt,
-          has_url: !!doc.url,
-          metadata: {
-            filename: doc.filename,
-            original_name: doc.originalName
-          }
-        };
-      });
+      const formattedDocuments = documents.map(listEntry);
 
       return res.status(200).json({
         success: true,
@@ -392,43 +323,11 @@ const documentController = {
         });
       }
 
-      // Format document similar to library format
-      let sourceDomain = '';
-      if (document.url) {
-        try {
-          const urlObj = new URL(document.url);
-          sourceDomain = urlObj.hostname.replace('www.', '');
-        } catch {
-          sourceDomain = document.source || '';
-        }
-      } else if (document.source) {
-        sourceDomain = document.source;
-      }
-
-      const crypto = require('crypto');
-      const documentHash = document.sessionId 
-        ? crypto.createHash('sha256').update(document.sessionId + document.id.toString()).digest('hex')
-        : crypto.createHash('sha256').update(document.id.toString()).digest('hex');
-
-      const formattedDate = document.processedAt 
-        ? new Date(document.processedAt).toLocaleString('en-US', {
-            month: '2-digit',
-            day: '2-digit',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-            hour12: true
-          })
-        : null;
-
       return res.status(200).json({
         success: true,
         data: {
           ...document.toJSON(),
-          document_hash: documentHash,
-          source_url: sourceDomain,
-          processed_at_formatted: formattedDate
+          ...documentMetadata(document)
         }
       });
 
@@ -442,7 +341,29 @@ const documentController = {
     }
   },
 
-  // Preview document content
+  // Shared uploads retain cleaned text only. Never reconstruct an original file from a preview.
+  async downloadText(req, res) {
+    const { documentId } = req.params;
+    if (!/^[1-9]\d*$/.test(documentId) || !Number.isSafeInteger(Number(documentId))) {
+      return res.status(400).json({ success: false, message: 'Invalid document ID' });
+    }
+    try {
+      const doc = await Document.findByPk(documentId, { attributes: ['textContent'] });
+      if (!doc?.textContent) {
+        return res.status(404).json({ success: false, message: 'Document text unavailable' });
+      }
+      return res.set({
+        'Content-Disposition': `attachment; filename="knowledge-${documentId}.txt"`,
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      }).send(doc.textContent);
+    } catch (error) {
+      console.error('Knowledge text download failed', error);
+      return res.status(500).json({ success: false, message: 'Unable to download document text' });
+    }
+  },
+
   async previewDocument(req, res) {
     try {
       const user_id = req.user?.id;
@@ -475,29 +396,10 @@ const documentController = {
         ? textContent.substring(0, parseInt(preview_length)) + '...'
         : textContent;
 
-      // Extract domain from URL
-      let sourceDomain = '';
-      if (document.url) {
-        try {
-          const urlObj = new URL(document.url);
-          sourceDomain = urlObj.hostname.replace('www.', '');
-        } catch {
-          sourceDomain = document.source || '';
-        }
-      } else if (document.source) {
-        sourceDomain = document.source;
-      }
-
-      const crypto = require('crypto');
-      const documentHash = document.sessionId 
-        ? crypto.createHash('sha256').update(document.sessionId + document.id.toString()).digest('hex')
-        : crypto.createHash('sha256').update(document.id.toString()).digest('hex');
-
       return res.status(200).json({
         success: true,
         data: {
-          id: document.id,
-          document_hash: documentHash,
+          ...documentMetadata(document),
           title: document.title || document.originalName || 'Untitled',
           preview: previewText,
           full_content_length: textContent.length,
@@ -505,10 +407,8 @@ const documentController = {
           has_more_content: textContent.length > parseInt(preview_length),
           chunks_count: document.chunksCount || 0,
           url: document.url || null,
-          source_url: sourceDomain,
           file_type: document.fileType || '',
           category: document.category || null,
-          tags: Array.isArray(document.tags) ? document.tags : (document.tags ? [document.tags] : []),
           processed_at: document.processedAt,
           metadata: {
             filename: document.filename,
