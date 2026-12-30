@@ -12,7 +12,8 @@
     "db:migrate:status": "sequelize-cli db:migrate:status",
     "db:migrate:undo": "sequelize-cli db:migrate:undo",
     "db:migrate:undo:all": "sequelize-cli db:migrate:undo:all",
-    "kb:load-docs": "node scripts/loadKnowledgeBaseFromDocs.js"
+    "kb:load-docs": "node scripts/loadKnowledgeBaseFromDocs.js",
+    "check:ontology": "node scripts/check-ontology.cjs"
   },
   "author": "",
   "license": "ISC",

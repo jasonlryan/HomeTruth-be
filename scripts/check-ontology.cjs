@@ -28,7 +28,10 @@ async function main() {
   }
   const folder = path.resolve(process.argv[2] || '../frontend', 'src/pages/ontology');
   const html = JSON.parse(fs.readFileSync(path.join(folder, 'database.json'), 'utf8'));
-  const atlas = require(path.join(folder, 'diagram.cjs'))(html);
+  // Read data only. Never execute scripts from the UI checkout with DB credentials.
+  const match = html.match(/const DATA\s*=\s*(\{[\s\S]*?\});const NS=/);
+  if (!match) throw Error('Database atlas DATA block missing');
+  const atlas = JSON.parse(match[1]);
   const db = await mysql.createConnection({ host: DB_HOST, database: DB_NAME, port,
     user: DB_USER, password: DB_PASSWORD, rowsAsArray: true });
   try {
